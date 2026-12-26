@@ -34,14 +34,14 @@ export function refusalsIn({ message }: Refused, file: string) {
   });
 }
 
-export class Editor<Near extends Around = Around> {
+export class Editor {
   draft = newDraft();
   manifests: Manifests = new Map();
   focus = { id: 0 };
   refusals: string[] = [];
   isChecked = false;
   checkTrouble = "";
-  busyWith: "" | "list" | "open" | "save" | "start" | "send" = "";
+  busyWith: "" | "list" | "open" | "save" | "start" = "";
 
   protected past: Draft[] = [];
   private typedIn?: string;
@@ -51,7 +51,7 @@ export class Editor<Near extends Around = Around> {
 
   constructor(
     protected readonly robot: string,
-    protected readonly around: () => Near,
+    protected readonly around: () => Around,
     protected readonly drawn: () => void,
   ) {}
 
@@ -71,7 +71,7 @@ export class Editor<Near extends Around = Around> {
     return new Set(this.refusals.flatMap((line) => nodeOf(line) ?? []));
   }
 
-  get ownKeys(): ReadonlyMap<string, string> {
+  get ownKeys() {
     return ownKeys(this.draft, this.manifests, this.around().keys);
   }
 
@@ -93,9 +93,9 @@ export class Editor<Near extends Around = Around> {
     const isNew = "type" in piece;
     const next = isNew
       ? add(this.draft, piece.type, { at, where }, this.manifests)
-      : this.moved(piece.id, move(this.draft, piece.id, { at, where }, this.manifests));
+      : move(this.draft, piece.id, { at, where }, this.manifests);
     if (next === this.draft) return;
-    this.focus = { id: isNew || !find(next.root, piece.id) ? nextId(this.draft) : piece.id };
+    this.focus = { id: isNew ? nextId(this.draft) : piece.id };
     this.change(next);
   };
 
@@ -116,10 +116,6 @@ export class Editor<Near extends Around = Around> {
 
   protected get file() {
     return toFile(this.draft, this.ownKeys);
-  }
-
-  protected moved(_id: number, next: Draft) {
-    return next;
   }
 
   protected change(next: Draft, field?: string) {
@@ -150,7 +146,7 @@ export class Editor<Near extends Around = Around> {
       await work();
       return true;
     } catch (error) {
-      this.say(reason(error), about, before);
+      this.said = whileSame(reason(error), about, before);
       return false;
     } finally {
       this.busyWith = "";
@@ -159,10 +155,6 @@ export class Editor<Near extends Around = Around> {
   }
 
   protected begins() {}
-
-  protected say(words: string, about: () => readonly unknown[], then = about()) {
-    this.said = whileSame(words, about, then);
-  }
 
   private checkSoon() {
     this.isChecked = false;

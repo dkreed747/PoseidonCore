@@ -169,8 +169,6 @@ and each edit adds one.
   ``poseidon set first 2 'level={altitude: 5, depth: ~}'``. The edit is accepted even where ``nav.altitude`` has
   no value, and then the leg fails.
 - A leg that has ended is not flown again. The change is for its next run.
-- On the page of Poseidon C2, "Edit the mission that flies" changes the tree as in the builder. It says what each
-  change does to what runs now. Nothing goes to the robot until you press "Send", and then it is one edit.
 
 Keep the change
 ---------------

@@ -3,8 +3,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   ChangeEventBatchSchema,
-  CheckTreeReplySchema,
-  EditTreeReplySchema,
   GetFailureReplySchema,
   GetIdentityReplySchema,
   GetMissionStateReplySchema,
@@ -743,52 +741,6 @@ test("an opened mission shows what is saved with it, its older revision, and a p
   expect(shown()).toContain("Also in the file, and saved as it is role: scout $laps: int");
   expect(shown()).toContain("Circle@cdcdcd 1");
   expect(shown()).toContain("dwell not a port of the Circle that the robot has now");
-});
-
-test("the edit of a flying mission shows what runs, what would stop, and who may send it, and Stop stays", async () => {
-  answers["catalog/nodes"] = reply(ListNodesReplySchema, { nodes: [{ type: "example.Fly", kind: NodeKind.ACTION }] });
-  answers["library/list"] = reply(ListSavedTreesReplySchema, { trees: [{ libraryId: 1, name: "patrol" }] });
-  answers["library/get"] = reply(GetSavedTreeReplySchema, {
-    file: "poseidon: 1\ntree: patrol\nroot:\n  type: example.Fly\n  id: 1\n",
-  });
-  answers["library/check"] = reply(CheckTreeReplySchema, {});
-  answers["execution/state"] = reply(GetMissionStateReplySchema, {
-    summary: summaryOf({ latestSequence: 1n }),
-    nodes: [{ node: "1", status: NodeStatus.RUNNING }],
-  });
-  const canSend = () => /<button class="send">/.test(renderToStaticMarkup(<Panel robot={robot} connected />));
-  robot = new Robot("some-id", () => {});
-  hearSummary({ latestSequence: 1n });
-  await robot.look();
-  expect(shown()).toContain("Edit the mission that flies");
-  await robot.edit();
-  expect(shown()).toContain("This is patrol as it flies now, revision 1.");
-  robot.flightEdit.setPort(1, "speed", "2");
-  await vi.advanceTimersByTimeAsync(400);
-  expect(shown()).toContain("example.Fly 1: speed from left out to 2. It runs now. It is stopped and starts again with this.");
-  expect(shown()).toContain("To send, take control first. The robot flies patrol at revision 1, without these changes");
-  expect(shown()).toContain("Stop auv1");
-  expect(canSend()).toBe(false);
-  me.name = "station-1";
-  hearSummary({ latestSequence: 1n, holder: "station-1" });
-  expect(canSend()).toBe(true);
-  hearMission(2n, { state: MissionState.RUNNING, libraryId: 1, revision: 2, cause: MissionCause.EDITED });
-  answers["tree/get"] = treeOf("patrol", 1, 2);
-  await robot.look();
-  expect(shown()).toContain("The robot flies patrol at revision 2, without these changes");
-  await vi.advanceTimersByTimeAsync(4000);
-  expect(shown()).toContain("The robot flew patrol at revision 2 when it last answered, without these changes");
-  hearSummary({ latestSequence: 2n, holder: "station-1" });
-  robot.backToNow();
-  expect(shown()).toContain("Go on with the edit that is not sent");
-  await robot.edit();
-  answers["tree/edit"] = reply(EditTreeReplySchema, { revision: 3, live: true });
-  await vi.advanceTimersByTimeAsync(400);
-  await robot.flightEdit.send();
-  hearSummary({ state: MissionState.SUCCEEDED });
-  expect(shown()).toMatch(/The robot took your edit at .* The mission has ended since, and the next start flies the edit/);
-  robot.backToNow();
-  expect(shown()).not.toMatch(/Edit the mission that flies|Go on with the edit/);
 });
 
 test("the builder asks again for what was lost, and for the nodes after a restart of the Core", async () => {

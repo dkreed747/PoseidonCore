@@ -111,13 +111,6 @@ export const remove = (draft: Draft, id: number): Draft => ({
   root: !draft.root || draft.root.id === id ? undefined : without(draft.root, id),
 });
 
-export function renew(draft: Draft, id: number): Draft {
-  let { lastId } = draft;
-  const made = (node: DraftNode): DraftNode => ({ ...node, id: ++lastId, children: node.children.map(made) });
-  const root = draft.root && changed(draft.root, id, made);
-  return { ...draft, lastId, root };
-}
-
 export const setPort = (draft: Draft, id: number, port: string, text: string): Draft => ({
   ...draft,
   root: draft.root && changed(draft.root, id, (node) => ({ ...node, ports: { ...node.ports, [port]: text } })),
