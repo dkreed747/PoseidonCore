@@ -4,6 +4,7 @@ import { type Around, Builder } from "./builder";
 import {
   CheckTreeReplySchema,
   CheckTreeRequestSchema,
+  GetTreeReplySchema,
   NodeKind,
   NodeManifestSchema,
   ResultCode,
@@ -34,6 +35,7 @@ beforeEach(() => {
   answers = {
     "library/check": reply(CheckTreeReplySchema, {}),
     "library/save": reply(SaveTreeReplySchema, { tree: { libraryId: 4, name: "mission" } }),
+    "tree/get": reply(GetTreeReplySchema, { tree: { name: "mission" } }),
     "execution/start": reply(StartMissionReplySchema, {}),
   };
   vi.stubGlobal("fetch", async (url: string, { body }: { body: Uint8Array }) => {
@@ -43,7 +45,7 @@ beforeEach(() => {
   });
   vi.stubGlobal("navigator", { locks: { request: (_: string, work: () => unknown) => work() } });
   me.name = "station-1";
-  around = { keys: new Set(), control: "station-1", mission: "running" };
+  around = { keys: new Set(), control: "station-1", mission: "running", stops: 0 };
   builder = new Builder("some-id", () => around, () => {});
   builder.learn(
     new Map([
@@ -224,7 +226,9 @@ test("each press of start is a start of its own, in the person's name", async ()
   await builder.save();
   answers["execution/start"] = noAnswer;
   expect(await builder.start()).toBe(false);
-  expect(builder.trouble).toBe("the robot does not answer");
+  expect(builder.trouble).toBe("the robot does not answer. The mission may still start. Stop takes that back");
+  around.stops++;
+  expect(builder.trouble).toBe("");
   answers["execution/start"] = reply(StartMissionReplySchema, {});
   expect(await builder.start()).toBe(true);
   const starts = of("execution/start").map((body) => fromBinary(StartMissionRequestSchema, body));
@@ -274,4 +278,28 @@ test("after a restart of the Core nothing starts by the number that the Core bef
   await builder.start();
   expect(of("execution/start")).toEqual([]);
   expect(builder.draft.root?.type).toBe("Fly");
+});
+
+test.each([
+  ["was edited", { tree: { name: "mission", revision: 2 } }],
+  ["is another one, of a Core after a restart", { tree: { name: "loiter" } }],
+  ["was deleted", { header: { code: ResultCode.NOT_FOUND, message: "no saved tree" } }],
+])("a saved mission that %s does not start, and can be saved again", async (_, now) => {
+  await builder.save();
+  answers["tree/get"] = reply(GetTreeReplySchema, now);
+  expect(await builder.start()).toBe(false);
+  expect(of("execution/start")).toEqual([]);
+  expect(builder.trouble).toBe("mission is not what was saved here any more. Save it again to start it");
+  expect(builder.isSaved).toBe(false);
+});
+
+test("a start that has not left the page when Stop is pressed never leaves it", async () => {
+  await builder.save();
+  let answer = (_: Response) => {};
+  answers["tree/get"] = () => new Promise((resolve) => (answer = resolve));
+  const starting = builder.start();
+  around.stops++;
+  answer(reply(GetTreeReplySchema, { tree: { name: "mission" } })());
+  expect(await starting).toBe(false);
+  expect(of("execution/start")).toEqual([]);
 });

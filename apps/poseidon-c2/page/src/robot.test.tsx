@@ -661,6 +661,33 @@ test("a mission is saved and started only on a robot that is heard, by who holds
   expect(enabled()).toEqual(["Save"]);
 });
 
+test("with a robot that does not answer, two connections stay free for a stop", async () => {
+  await robot.build();
+  robot.builder.place({ type: "Fly" });
+  asked = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push({ operation: url.split("/v1/")[1]!, body: new Uint8Array() });
+    return new Promise(() => {});
+  });
+  for (let press = 0; press < 5; press++) {
+    void robot.takeControl("station-1");
+    void robot.builder.save();
+    void robot.look();
+  }
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(asked).toHaveLength(2);
+  void robot.stop();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(asked.at(-1)?.operation).toBe("execution/stop");
+});
+
+test("a second press of control does nothing while the first is on its way", async () => {
+  answers["authority/control"] = reply(SetControlReplySchema, { holder: "station-1" });
+  const first = robot.takeControl("station-1");
+  await Promise.all([first, robot.takeControl("station-1")]);
+  expect(asked.filter(({ operation }) => operation === "authority/control")).toHaveLength(1);
+});
+
 test("the builder takes the place of what is live, and Stop stays", async () => {
   answers["catalog/nodes"] = reply(ListNodesReplySchema, { nodes: [{ type: "Fly", kind: NodeKind.ACTION }] });
   await robot.build();

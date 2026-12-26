@@ -86,12 +86,13 @@ export async function send<Request extends DescMessage, Reply extends DescMessag
 export const isRobotId = (text: string) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(text);
 export const newId = () => crypto.getRandomValues(new Uint8Array(16));
 
-export const read = <Request extends DescMessage, Reply extends DescMessage>(
+export const ask = <Request extends DescMessage, Reply extends DescMessage>(
   robot: string,
   request: Request,
   reply: Reply,
   fields = {} as MessageInitShape<Request>,
-) => inTurn(() => send(robot, request, reply, fields, newId(), readWaitsSeconds));
+  principal = me.name,
+) => inTurn(() => send(robot, request, reply, fields, newId(), readWaitsSeconds, principal));
 
 const holdPlace = (place: number) =>
   new Promise<boolean>((taken) => {

@@ -2,6 +2,8 @@ import { add, brokenPorts, type Draft, emptyDraft, find, move, nextId, ownKeys, 
 import {
   CheckTreeReplySchema,
   CheckTreeRequestSchema,
+  GetTreeReplySchema,
+  GetTreeRequestSchema,
   ResultCode,
   type SavedTree,
   SaveTreeReplySchema,
@@ -9,14 +11,14 @@ import {
   StartMissionReplySchema,
   StartMissionRequestSchema,
 } from "./generated/poseidon/triton/v1/triton_pb";
-import { newId, read, readWaitsSeconds, reason, Refused, send } from "./triton";
+import { ask, inTurn, newId, readWaitsSeconds, reason, Refused, send } from "./triton";
 import { whileSame } from "./trouble";
 import type { Manifests } from "./value";
 
 const checkAfterMs = 300;
 const draftsKept = 100;
 
-export type Around = { keys: ReadonlySet<string>; control: string; mission: string };
+export type Around = { keys: ReadonlySet<string>; control: string; mission: string; stops: number };
 export type Piece = { type: string } | { id: number };
 
 export const nodeOf = (refusal: string) => refusal.match(/^node (\d+)/)?.[1];
@@ -126,14 +128,7 @@ export class Builder {
     const file = toFile(draft, this.manifests, this.around().keys);
     return this.during("save", () => [this.draft, this.around().control], async () => {
       try {
-        const { tree } = await send(
-          this.robot,
-          SaveTreeRequestSchema,
-          SaveTreeReplySchema,
-          { file },
-          newId(),
-          readWaitsSeconds,
-        );
+        const { tree } = await ask(this.robot, SaveTreeRequestSchema, SaveTreeReplySchema, { file });
         this.saved = tree && { draft, tree };
       } catch (error) {
         if (!(error instanceof Refused && error.code === ResultCode.VALIDATION_FAILED)) throw error;
@@ -145,11 +140,39 @@ export class Builder {
 
   readonly start = async () => {
     if (!this.saved || !this.isSaved) return false;
-    const { libraryId } = this.saved.tree;
-    return this.during("start", () => [this.around().control, this.around().mission], () =>
-      send(this.robot, StartMissionRequestSchema, StartMissionReplySchema, { libraryId }, newId(), readWaitsSeconds),
-    );
+    const { tree } = this.saved;
+    const { stops } = this.around();
+    const about = () => [this.around().control, this.around().mission, this.around().stops];
+    return this.during("start", about, async () => {
+      if (!(await this.isStill(tree))) {
+        this.saved = undefined;
+        throw new Error(`${tree.name} is not what was saved here any more. Save it again to start it`);
+      }
+      await inTurn(() => {
+        if (this.around().stops !== stops) throw new Error("Stop was pressed after Start");
+        return this.sendStart(tree);
+      });
+    });
   };
+
+  private async isStill({ libraryId, name, revision }: SavedTree) {
+    try {
+      const { tree } = await ask(this.robot, GetTreeRequestSchema, GetTreeReplySchema, { libraryId });
+      return tree?.name === name && tree.revision === revision;
+    } catch (error) {
+      if (error instanceof Refused && error.code === ResultCode.NOT_FOUND) return false;
+      throw error;
+    }
+  }
+
+  private async sendStart({ libraryId }: SavedTree) {
+    try {
+      await send(this.robot, StartMissionRequestSchema, StartMissionReplySchema, { libraryId }, newId(), readWaitsSeconds);
+    } catch (error) {
+      if (error instanceof Refused) throw error;
+      throw new Error(`${reason(error)}. The mission may still start. Stop takes that back`);
+    }
+  }
 
   private change(next: Draft, field?: string) {
     if (!field || field !== this.typedIn) this.past = [...this.past, this.draft].slice(-draftsKept);
@@ -180,7 +203,7 @@ export class Builder {
     let refusals = brokenPorts(draft);
     let trouble = "";
     try {
-      if (!refusals.length) await read(this.robot, CheckTreeRequestSchema, CheckTreeReplySchema, { file });
+      if (!refusals.length) await ask(this.robot, CheckTreeRequestSchema, CheckTreeReplySchema, { file });
     } catch (error) {
       if (error instanceof Refused && error.code === ResultCode.VALIDATION_FAILED) refusals = refusalsIn(error, file);
       else trouble = reason(error);

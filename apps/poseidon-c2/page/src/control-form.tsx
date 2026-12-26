@@ -4,7 +4,9 @@ import { me } from "./triton";
 export const ControlForm = ({ robot }: { robot: Robot }) => (
   <div className="control">
     {robot.isMine ? (
-      <button onClick={() => void robot.giveUpControl()}>Give up control</button>
+      <button disabled={robot.isChangingControl} onClick={() => void robot.giveUpControl()}>
+        Give up control
+      </button>
     ) : (
       <form
         onSubmit={(event) => {
@@ -16,7 +18,7 @@ export const ControlForm = ({ robot }: { robot: Robot }) => (
           Your name in the robot's authority file{" "}
           <input name="name" defaultValue={me.name} required maxLength={64} pattern="[A-Za-z0-9_\-]+" />
         </label>
-        <button>Take control</button>
+        <button disabled={robot.isChangingControl}>Take control</button>
       </form>
     )}
     {robot.controlTrouble && (
