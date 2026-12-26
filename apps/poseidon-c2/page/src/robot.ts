@@ -29,10 +29,10 @@ import { Builder } from "./builder";
 import type { Live } from "./live";
 import { LookBack } from "./record";
 import { remember } from "./setting";
-import { Track } from "./track";
+import { oldAfterMs, Track } from "./track";
 import { ask, type Heard, me, newId, reason, Refused, send } from "./triton";
 import { whileSame } from "./trouble";
-import { placeKeyIn, toPlace, type Types } from "./value";
+import { headingKeyIn, placeKeyIn, toHeading, toPlace, type Types } from "./value";
 
 type Reading = { spec: KeySpec; value?: Value; writtenAt?: number };
 
@@ -65,6 +65,7 @@ export class Robot {
 
   private keys: KeySpec[] = [];
   private placeKey?: KeySpec;
+  private headingKey?: KeySpec;
   private knownBoot?: number;
   private builderKnows?: Boot;
   private controlSaid = () => "";
@@ -133,6 +134,12 @@ export class Robot {
 
   get statuses() {
     return this.treeWasEditedSince ? noStatuses : this.boot.live.statuses;
+  }
+
+  get heading() {
+    const { value, writtenAt } = this.readings.find(({ spec }) => spec === this.headingKey) ?? {};
+    const isOld = writtenAt === undefined || performance.now() - writtenAt > oldAfterMs;
+    return isOld ? undefined : toHeading(value);
   }
 
   get faultsNotListed() {
@@ -287,6 +294,7 @@ export class Robot {
     this.types = new Map(types.map((type) => [type.name, type]));
     this.keys = (await ask(this.id, ListKeysRequestSchema, ListKeysReplySchema)).keys;
     this.placeKey = placeKeyIn(this.keys, this.types);
+    this.headingKey = headingKeyIn(this.keys);
     this.knownBoot = boot.number;
   }
 

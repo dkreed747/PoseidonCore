@@ -36,6 +36,17 @@ export function placeKeyIn(keys: KeySpec[], types: Types) {
   return keys.find(({ role, type }) => role === KeyRole.TELEMETRY && places.has(withoutOptional(type)?.name ?? ""));
 }
 
+export const headingKeyIn = (keys: KeySpec[]) =>
+  keys.find(({ name, role, type }) => name === "nav.yaw" && role === KeyRole.TELEMETRY && type?.kind === TypeKind.FLOAT);
+
+export const toHeading = (value: Value | undefined) =>
+  value?.kind.case === "floatValue" && Number.isFinite(value.kind.value) ? value.kind.value : undefined;
+
+export function inDegrees(radians: number) {
+  const degrees = Math.round((radians * 180) / Math.PI) % 360;
+  return `${String((degrees + 360) % 360).padStart(3, "0")}°`;
+}
+
 export function toPlace(value: Value | undefined, type: TypeRef | undefined, types: Types): Place | undefined {
   if (value?.kind.case !== "structValue") return undefined;
   const { items } = value.kind.value;

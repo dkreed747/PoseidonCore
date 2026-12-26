@@ -39,6 +39,9 @@ and open http://localhost:8600. In a large tree the view follows what runs, unti
 Ctrl and the wheel. A click on a behavior under "Running now" goes there, and the view follows again. Rest the pointer
 on a node to see its ports.
 
+On the map, the line from a robot's bow is its heading. The dashed line is its course, as far as it goes in the next
+minute at its speed of now. They differ in a current. Rest the pointer on a robot to read both. Zoomed out, robots are dots.
+
 "Build a mission" on that page makes a new one: drag nodes into a tree, and write their ports as in a mission file.
 The robot says after each change whether it can fly it. Undo takes back the last change. To save and
 start it, take control there with a name of ``deploy/config/authority.yaml``.

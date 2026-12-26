@@ -1,6 +1,8 @@
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { expect, test } from "vitest";
 import {
+  KeyRole,
+  KeySpecSchema,
   NodeDefinitionSchema,
   NodeKind,
   NodeManifestSchema,
@@ -11,7 +13,7 @@ import {
   ValueListSchema,
   ValueSchema,
 } from "./generated/poseidon/triton/v1/triton_pb";
-import { kindWord, portsText, statusWord, toText, type Types } from "./value";
+import { headingKeyIn, inDegrees, kindWord, portsText, statusWord, toHeading, toText, type Types } from "./value";
 
 const value = (kind: MessageInitShape<typeof ValueSchema>["kind"]) => create(ValueSchema, { kind });
 const point = create(TypeRefSchema, { kind: TypeKind.STRUCT, name: "example.Point" });
@@ -87,4 +89,31 @@ test.each([
 
 test("a status has a word, one that this page does not know too", () => {
   expect([undefined, NodeStatus.FAILURE, 9 as NodeStatus].map(statusWord)).toEqual(["", "failure", "status 9"]);
+});
+
+test.each([
+  [0, "000°"],
+  [-Math.PI / 2, "270°"],
+  [(359.7 * Math.PI) / 180, "000°"],
+  [(45 * Math.PI) / 180, "045°"],
+])("%d radians are read as %s", (radians, text) => {
+  expect(inDegrees(radians)).toBe(text);
+});
+
+test("the heading is the telemetry nav.yaw, and no other number", () => {
+  const key = (name: string, role: KeyRole, kind = TypeKind.FLOAT) => create(KeySpecSchema, { name, role, type: { kind } });
+  const others = [
+    key("nav.depth", KeyRole.TELEMETRY),
+    key("nav.yaw", KeyRole.COMMAND),
+    key("nav.yaw", KeyRole.TELEMETRY, TypeKind.STRING),
+  ];
+  const yaw = key("nav.yaw", KeyRole.TELEMETRY);
+  expect(headingKeyIn(others)).toBeUndefined();
+  expect(headingKeyIn([...others, yaw])).toBe(yaw);
+});
+
+test("a heading that is no finite number is none", () => {
+  const heading = (yaw: number) => toHeading(value({ case: "floatValue", value: yaw }));
+  expect([0, Number.NaN, Infinity].map(heading)).toEqual([0, undefined, undefined]);
+  expect(toHeading(undefined)).toBeUndefined();
 });

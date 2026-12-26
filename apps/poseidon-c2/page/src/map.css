@@ -16,6 +16,7 @@
   outline-offset: -3px;
 }
 .mark {
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -53,7 +54,7 @@
   pointer-events: auto;
 }
 .mark[aria-pressed="true"] {
-  z-index: 1;
+  z-index: 3;
 }
 .mark[aria-pressed="true"]::before {
   width: 20px;
@@ -66,6 +67,34 @@
 .mark[aria-pressed="true"] span {
   background: var(--ink);
   color: var(--paper);
+}
+.pointer {
+  width: 120px;
+  height: 120px;
+  pointer-events: none;
+}
+.pointer path {
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.pointer .hull {
+  fill: var(--paper);
+  stroke: var(--blue);
+  stroke-width: 2.5;
+}
+.pointer.chosen {
+  z-index: 2;
+}
+.pointer.chosen .hull {
+  fill: var(--blue);
+  stroke: var(--paper);
+}
+.dots .pointer {
+  display: none;
+}
+.map > div:not(.dots) .mark.pointed::before {
+  opacity: 0;
 }
 .mark.old::before {
   border-style: dotted;
