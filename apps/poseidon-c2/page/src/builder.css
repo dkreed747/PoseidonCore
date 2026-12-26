@@ -75,13 +75,13 @@
   flex: none;
   color: var(--soft);
 }
-.palette .Sequence .icon {
+.palette .icon.Sequence {
   color: var(--sequence);
 }
-.palette .Fallback .icon {
+.palette .icon.Fallback {
   color: var(--fallback);
 }
-.palette .Parallel .icon {
+.palette .icon.Parallel {
   color: var(--parallel);
 }
 .builder .refusals button {

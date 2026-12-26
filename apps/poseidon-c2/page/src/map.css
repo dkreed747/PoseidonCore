@@ -1,27 +1,19 @@
 .map {
-  position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
   min-height: 0;
   overflow: hidden;
+  background: var(--paper);
   border-radius: 12px;
   box-shadow: var(--shadow);
 }
-.map > div {
-  height: 100%;
-}
 .map > p {
-  position: absolute;
-  inset: auto 8px 8px;
-  padding: 6px 10px;
+  padding: 6px 12px;
   font-size: 12px;
   color: var(--soft);
-  background: var(--paper);
-  border-radius: 8px;
 }
 .map canvas {
   outline-offset: -3px;
-}
-.map .maplibregl-ctrl-bottom-left {
-  bottom: 56px;
 }
 .mark {
   display: flex;
@@ -95,6 +87,6 @@
 
 @media (max-width: 900px) {
   .map {
-    height: 40vh;
+    height: 28dvh;
   }
 }
