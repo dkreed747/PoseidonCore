@@ -93,7 +93,7 @@ test("a robot that stays, was only just found or is lost has no course", () => {
   track.add([1, 50 + 2 * metre], 900, 900);
   expect(track.motion).toBeUndefined();
   track.add([1, 50 + 4 * metre], 2000, 2000);
-  expect(track.motion).toBeDefined();
+  expect(track.motion!.speed).toBeCloseTo(2);
   track.cut();
   expect(track.motion).toBeUndefined();
   expect(track.ahead(60_000)).toEqual([]);
@@ -101,9 +101,31 @@ test("a robot that stays, was only just found or is lost has no course", () => {
   expect(track.motion).toBeUndefined();
 });
 
+test("a turn is in the course after 5 s, and a drift of 0.15 m/s is no course", () => {
+  const track = new Track();
+  const go = (from: number, to: number, east: number) => {
+    for (let s = from; s <= to; ++s) track.add([Math.max(0, s - 10) * east * metre, Math.min(s, 10) * metre], s * 1000, s * 1000);
+  };
+  go(0, 14, 1);
+  expect(track.motion!.course).toBeLessThan(1.5);
+  go(15, 15, 1);
+  expect(track.motion!.course).toBeCloseTo(Math.PI / 2);
+  const slow = new Track();
+  for (let s = 0; s <= 10; ++s) slow.add([0, 0.15 * s * metre], s * 1000, s * 1000);
+  expect(slow.motion).toBeUndefined();
+});
+
 test("a course over the date line goes the short way", () => {
   const track = new Track();
   for (let s = 0; s <= 4; ++s) track.add([s < 2 ? 179.9999 + s * 0.00005 : -180 + (s - 2) * 0.00005, 0], s * 1000, s * 1000);
   expect(track.motion!.course).toBeCloseTo(Math.PI / 2);
   expect(track.motion!.speed).toBeLessThan(10);
+});
+
+test("a course that leads off the map near a pole is not drawn", () => {
+  const track = new Track();
+  for (let s = 0; s <= 2; ++s) track.add([10, 85 + s * metre], s * 1000, s * 1000);
+  expect(track.motion).toBeDefined();
+  expect(track.ahead(60_000).length).toBe(2);
+  expect(track.ahead(3 * 3_600_000)).toEqual([]);
 });

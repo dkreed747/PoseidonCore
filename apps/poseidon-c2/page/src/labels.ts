@@ -5,13 +5,18 @@ type Box = { left: number; right: number; y: number };
 export const dotSize = 24;
 const labelFromDot = dotSize / 2 + 2;
 
-const clearly = 0.3;
+const degree = Math.PI / 180;
+const labelAt = { right: 135 * degree, left: 225 * degree };
+const clearlyMore = 30 * degree;
 
-export function sideFor(direction: number | undefined, before: Side): Side {
-  if (direction === undefined) return "beside";
-  const slant = Math.sin(2 * direction);
-  if (Math.abs(slant) < clearly && before !== "beside") return before;
-  return slant < 0 ? "left" : "right";
+const between = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+
+export function sideFor(lines: number[], before: Side): Side {
+  if (!lines.length) return "beside";
+  const free = (side: "right" | "left") => Math.min(...lines.map((line) => between(line, labelAt[side])));
+  const gain = free("left") - free("right");
+  if (before !== "beside" && Math.abs(gain) < clearlyMore) return before;
+  return gain > 0 ? "left" : "right";
 }
 
 export function lineUp(spots: Spot[]) {

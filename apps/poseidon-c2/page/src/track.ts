@@ -87,7 +87,6 @@ export class Track {
 
   private remember(place: Place, at: number) {
     const last = this.recent.at(-1);
-    if (last && at <= last.at) return;
     this.recent.push({ place: nextTo(last?.place, place), at });
     while (this.recent[1] && at - this.recent[1].at >= motionOverMs) this.recent.shift();
   }

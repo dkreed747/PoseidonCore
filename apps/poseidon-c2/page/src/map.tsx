@@ -16,7 +16,7 @@ setWorkerUrl(workerUrl);
 
 const nearZoom = 16;
 const flightMs = 2500;
-const dotsBelowZoom = 13;
+const dotsBelowZoom = 14;
 const courseAheadMs = 60_000;
 const shoreTolerancePx = 1;
 const colors = () =>
@@ -66,7 +66,7 @@ async function drawCoast(chart: Chart) {
 function drawPointer() {
   const pointer = document.createElement("div");
   pointer.className = "pointer";
-  pointer.innerHTML = `<svg viewBox="-60 -60 120 120" aria-hidden="true"><path class="heading" d="M0-12V-56"/><path class="hull" d="M0-14C6-7 7-1 7 11H-7C-7-1-6-7 0-14z"/></svg>`;
+  pointer.innerHTML = `<svg viewBox="-60 -60 120 120" aria-hidden="true"><path class="heading" d="M0-12V-34"/><path class="hull" d="M0-14C6-7 7-1 7 11H-7C-7-1-6-7 0-14z"/></svg>`;
   return pointer;
 }
 
@@ -102,7 +102,7 @@ class Mark {
       type: "line",
       source: this.courseId,
       minzoom: dotsBelowZoom,
-      paint: { "line-color": courseColor(), "line-width": 2.5, "line-dasharray": [2.5, 1.5] },
+      paint: { "line-color": courseColor(), "line-width": 4.5, "line-dasharray": [1.6, 1] },
     });
     this.pointerMarker.setLngLat(place).addTo(chart);
     this.marker.setLngLat(place).addTo(chart);
@@ -112,9 +112,11 @@ class Mark {
     const { x, y } = this.chart.project(this.marker.getLngLat());
     const { heading, track } = this.robot;
     const isDot = this.chart.getZoom() < dotsBelowZoom;
-    const direction = isDot || track.isOld(performance.now()) ? undefined : (heading ?? track.motion?.course);
+    const { motion } = track;
+    const ways = motion ? [motion.course, motion.course + Math.PI] : [];
+    if (heading !== undefined) ways.push(heading);
     const bearing = (this.chart.getBearing() * Math.PI) / 180;
-    this.side = sideFor(direction === undefined ? undefined : direction - bearing, this.side);
+    this.side = sideFor(isDot || track.isOld(performance.now()) ? [] : ways.map((way) => way - bearing), this.side);
     return { x, y, labelWidth: this.label.offsetWidth, side: this.side };
   }
 
@@ -128,13 +130,14 @@ class Mark {
   }
 
   show(place: Place, chosen: boolean) {
-    const { id, name, track, heading } = this.robot;
+    const { id, name, track } = this.robot;
     const now = performance.now();
     const old = track.isOld(now);
     this.marker.setLngLat(place);
     this.label.textContent = (name || id.slice(0, 8)) + (old ? `, ${age(now - track.placedAt)} ago` : "");
     this.button.ariaPressed = String(chosen);
     this.button.classList.toggle("old", old);
+    const heading = old ? undefined : this.robot.heading;
     const motion = old ? undefined : track.motion;
     this.button.title = [
       heading !== undefined && `heading ${inDegrees(heading)}`,
