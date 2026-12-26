@@ -54,6 +54,7 @@ What was in degrees has a new name, so that the old one is refused and not misre
 | `marine.Contact` | `id`, `position`, `course`, `speed` | Another vessel, as a detector reports it: the reporter's own number for it, a `marine.GeoPosition2D`, radians and m/s over the ground. Its age is the key's. `course` and `speed` are optional: a vessel seen once has neither yet |
 | `marine.Velocity2D` | `north`, `east` | m/s over the ground |
 | `marine.Level` | `depth`, `altitude` | How deep to be, or how high above the seabed, in metres: one of the two. A behavior's port, not a key |
+| `marine.LocalCircle`, `marine.GeoCircle` | `center`, `radius` | An area: a `marine.LocalPosition2D` or a `marine.GeoPosition2D`, and metres. Neither field may be left out. A port, not a key |
 | `marine.PlatformSpec` | `type`, `min_speed`, `max_speed`, `yaw_rate`, `max_depth` | What the vehicle is and can do: see "What the vehicle can do" |
 | `marine.VehicleType` | `Unknown`, `Surface`, `Underwater` | `Unknown` is one that was left out |
 | `uuv.DepthBand` | `shallowest`, `deepest` | Metres, both ends included. One left out sets no limit |
@@ -124,7 +125,8 @@ declare `detector.contact`, and beside `sim` or `holoocean` it is that one (#553
   fails once the platform has taken control. A guard on `engineering.battery` around the plan, in a
   `Fallback`, turns it for home.
   The check `PlatformReady` asks about both, for where there is no child to stop.
-  `BatteryAboveReserve` asks about the battery alone, and `InsideDepthBand` about the depth.
+  `BatteryAboveReserve` asks about the battery alone, `InsideDepthBand` about the depth, and
+  `GlobalInsideArea`, `GlobalOutsideArea` and their `Local` twins about the place.
   The decorators `Guard`, `GuardAbove` and `GuardBelow` ask about any `bool` or `float` key, and stop their child.
 - A platform must also make itself safe when the Core goes silent. A dead Core calls no Io.
 - `RunPayload` holds the payload on for as long as it runs, and never finishes. So it goes in a
@@ -154,8 +156,9 @@ The platform does. Poseidon is the layer above it, and plans.
 | Fallback tree | What nobody planned for. Optional, short and simple. It can fail too, and moves nothing once the platform has taken over |
 | Core | Runs the trees, passes their commands on and reports. It enforces no limit of the vehicle |
 
-- **A condition is a tool, not a guarantee.** `InsideDepthBand` holds while the tree asks it, ten times a
-  second at most, and ends in what the tree says. A depth the vehicle must never pass is the platform's.
+- **A condition is a tool, not a guarantee.** `InsideDepthBand` or `GlobalInsideArea` holds while the
+  tree asks it, ten times a second at most, and ends in what the tree says. A depth or a line that the vehicle must
+  never pass is the platform's.
 - **The Core does not know that the platform has taken over.** The platform says so in
   `autopilot.engaged`, and a guard or a condition has to read it. A mission without one goes on, and its
   commands move nothing.
@@ -236,8 +239,8 @@ POSEIDON_PLUGINS=build/dev/plugins POSEIDON_TREES=demo/trees \
   platform file has the last word. A path is refused, and so is a directory that is not there.
 - A directory for a vehicle of your own: mount it at `/opt/poseidon/lib/poseidon/<name>`, with every
   plugin the vehicle needs in it. Nothing is loaded from the default one then.
-- `RunPayload`, `BatteryAboveReserve` and the decorators know no depth, so one build of them is in both
-  directories. `InsideDepthBand` is in the underwater one only.
+- `RunPayload`, `BatteryAboveReserve`, the checks of an area and the decorators know no depth, so one build of
+  them is in both directories. `InsideDepthBand` is in the underwater one only.
 - One saved subtree serves both: its `level` input is an `optional<marine.Level>` that it passes on. An
   underwater vehicle still refuses the mission that leaves it out, at the behavior that needs it.
 - The fallback tree leaves `level` out too, or the Core does not start:
