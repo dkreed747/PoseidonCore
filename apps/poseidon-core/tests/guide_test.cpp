@@ -56,13 +56,21 @@ Names names(const std::vector<Leg>& flown) {
 }
 
 struct Place {
-  double north;
-  double east;
-  double depth;
+  double north = 0;
+  double east = 0;
+  double depth = 0;
 };
 void ended_at(const Leg& leg, const Place& place) {
   EXPECT_LT(std::hypot(leg.back().north - place.north, leg.back().east - place.east), 2.5);
   EXPECT_NEAR(leg.back().depth, place.depth, 1.1);
+}
+
+double furthest(const Leg& leg, const Place& center) {
+  double most = 0;
+  for (const Row& row : leg) {
+    most = std::max(most, std::hypot(row.north - center.north, row.east - center.east));
+  }
+  return most;
 }
 
 TEST(Guide, TheFirstMissionDrivesToBothPlaces) {
@@ -121,6 +129,25 @@ TEST(Guide, TheMissionInADepthBandDivesBeforeTheCheckAndComesUpAfterIt) {
   EXPECT_GT(flown[0].back().depth, 2);
   ended_at(flown[1], {.north = 40, .east = 0, .depth = 5});
   ended_at(flown[2], {.north = 40, .east = 0, .depth = 0});
+}
+
+TEST(Guide, TheVehicleTurnsRoundAtTheFenceAndGoesOnWithTheNextLeg) {
+  const auto flown = legs("fence");
+  ASSERT_EQ(flown.size(), 4);
+  EXPECT_NEAR(furthest(flown[0], {}), 40, 0.3);
+  EXPECT_LT(furthest(flown[1], {}), 50);
+  ended_at(flown[1], {.north = 0, .east = 0, .depth = 3});
+  ended_at(flown[2], {.north = 0, .east = 30, .depth = 3});
+  ended_at(flown[3], {.north = 0, .east = 0, .depth = 0});
+}
+
+TEST(Guide, AnotherAreaGivenOnceReachesBothLegs) {
+  const auto flown = legs("narrow");
+  ASSERT_EQ(flown.size(), 5);
+  EXPECT_NEAR(furthest(flown[0], {}), 20, 0.3);
+  ended_at(flown[1], {.north = 0, .east = 0, .depth = 3});
+  EXPECT_NEAR(furthest(flown[2], {}), 20, 0.3);
+  ended_at(flown[4], {.north = 0, .east = 0, .depth = 0});
 }
 
 TEST(Guide, AVehicleTooSlowForTheTimeLimitComesHomeByTheFallbackTree) {
@@ -199,13 +226,6 @@ TEST(Guide, OneSubtreeDriftsInTwoAreasForTwoTimes) {
   EXPECT_NEAR(flown[3].back().seconds - flown[3].front().seconds, 60, 0.3);
   EXPECT_NEAR(flown[1].back().depth, 5, 0.1);
   EXPECT_NEAR(flown[3].back().depth, 2, 0.1);
-  const auto furthest = [](const Leg& leg, const Place& center) {
-    double most = 0;
-    for (const Row& row : leg) {
-      most = std::max(most, std::hypot(row.north - center.north, row.east - center.east));
-    }
-    return most;
-  };
   EXPECT_NEAR(furthest(flown[1], {.north = 40, .east = 0, .depth = 5}), 8.5, 0.5);
   EXPECT_NEAR(furthest(flown[3], {.north = 0, .east = 40, .depth = 2}), 12.5, 0.5);
 }

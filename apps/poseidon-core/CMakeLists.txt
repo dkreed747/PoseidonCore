@@ -50,7 +50,7 @@ file(WRITE ${library}/old.yaml
 add_test(NAME poseidon_core_names_the_position_types COMMAND poseidon-core ${library}/old.yaml old.csv)
 set_tests_properties(poseidon_core_names_the_position_types PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins" PASS_REGULAR_EXPRESSION
-  "'uuv.Point' is not: .*marine.GeoPosition2D, marine.Level, marine.LocalPosition2D")
+  "'uuv.Point' is not: .*marine.GeoPosition2D, marine.Level, marine.LocalCircle, marine.LocalPosition2D")
 
 set(api ${CMAKE_CURRENT_BINARY_DIR}/api)
 set(zenoh "scouting: { multicast: { enabled: false } }")
@@ -620,7 +620,7 @@ target_compile_definitions(demo_tests PRIVATE
 target_link_libraries(demo_tests PRIVATE Poseidon::marine Poseidon::core_yaml GTest::gtest_main)
 gtest_discover_tests(demo_tests PROPERTIES FIXTURES_REQUIRED demo_track)
 
-foreach(mission first keys guard home band try survey watch patrol until areas altitude quiet)
+foreach(mission first keys guard home band try survey watch patrol until areas altitude quiet fence)
   add_test(NAME poseidon_core_flies_the_guides_${mission}
     COMMAND poseidon-core guide/${mission}.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_${mission}.csv
     platform.yaml WORKING_DIRECTORY ${demo})
@@ -628,6 +628,15 @@ foreach(mission first keys guard home band try survey watch patrol until areas a
     PASS_REGULAR_EXPRESSION "mission succeeded")
   list(APPEND guide_flights poseidon_core_flies_the_guides_${mission})
 endforeach()
+file(COPY ${demo}/guide/fence.yaml DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/fence)
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/fence.yaml
+  "poseidon: 1\ntree: narrow\nroot: { type: fence, ports: { area: { center: { north: 0, east: 0 }, radius: 20 } } }\n")
+add_test(NAME poseidon_core_flies_the_guides_fence_as_a_subtree
+  COMMAND poseidon-core ${CMAKE_CURRENT_BINARY_DIR}/fence.yaml
+  ${CMAKE_CURRENT_BINARY_DIR}/guide_narrow.csv platform.yaml WORKING_DIRECTORY ${demo})
+set_tests_properties(poseidon_core_flies_the_guides_fence_as_a_subtree PROPERTIES
+  PASS_REGULAR_EXPRESSION "mission succeeded")
+list(APPEND guide_flights poseidon_core_flies_the_guides_fence_as_a_subtree)
 add_test(NAME poseidon_core_flies_the_guides_fallback
   COMMAND poseidon-core guide/home.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_slow.csv slow.yaml
   WORKING_DIRECTORY ${demo})
@@ -665,6 +674,8 @@ endforeach()
 set_tests_properties(${guide_flights} PROPERTIES FIXTURES_SETUP guide_tracks)
 set_tests_properties(${guide_flights} ${guide_refusals} PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees")
+set_tests_properties(poseidon_core_flies_the_guides_fence_as_a_subtree PROPERTIES ENVIRONMENT
+  "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${CMAKE_CURRENT_BINARY_DIR}/fence")
 add_executable(guide_tests tests/guide_test.cpp)
 target_compile_definitions(guide_tests PRIVATE TRACKS="${CMAKE_CURRENT_BINARY_DIR}/guide_")
 target_link_libraries(guide_tests PRIVATE GTest::gtest_main)

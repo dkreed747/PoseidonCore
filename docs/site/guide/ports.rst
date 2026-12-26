@@ -86,17 +86,29 @@ Type                      Ports, with their defaults            Does
 ``InsideDepthBand``       ``band``                              Fails when the vehicle is shallower or
                                                                 deeper than ``band`` allows. Not on a
                                                                 surface vehicle
+``GlobalInsideArea``      ``area``                              Fails when the vehicle is outside the area
+``GlobalOutsideArea``     ``area``                              Fails when the vehicle is inside the area
+``LocalInsideArea``       ``area``                              As ``GlobalInsideArea``, with the ``center`` in
+                                                                metres
+``LocalOutsideArea``      ``area``                              As ``GlobalOutsideArea``, with the ``center`` in
+                                                                metres
 ``ContactReported``       ``contact``                           Fails while nobody reports a contact. Put it
                           ``$detector.contact``                 in a ``Retry`` to wait for one
 ========================  ====================================  ============================================
 
-The last four are checks. Put one of the first three first in a ``Sequence`` with ``memory: false``, or it is asked only
-once: :doc:`composites` has examples. They fail too when nobody reports what they check. That page
+From ``PlatformReady`` on they are checks. But for ``ContactReported``, put one first in a ``Sequence`` with
+``memory: false``, or it is asked only once: :doc:`composites` has examples. They fail too when nobody reports what they check. That page
 also has the guards, which ask about any key that is a ``bool`` or a ``float``.
 
 A band is ``{ shallowest: 2, deepest: 20 }``, or has only one end. The surface is outside a band with a
 ``shallowest``. So dive before the ``Sequence`` that has the check, to at least 1 m below ``shallowest``,
 and come up after it. Each ``MoveToWaypoint`` is done within 1 m of its ``level``.
+
+An area is a circle: ``{ center: { latitude: 41.515, longitude: -71.345 }, radius: 100 }``, or with a ``center``
+of ``{ north: 0, east: 0 }`` for a ``Local`` check. The radius is in metres, and neither may be left out.
+:doc:`subtrees` has a mission that turns round at the edge of one. To keep out of an area take an
+``OutsideArea`` check, not an ``Inverter`` over an ``InsideArea``: that would hold when nobody reports where the
+vehicle is.
 
 A ``Global`` node takes a place as latitude and longitude, and a ``Local`` one as metres north and east. A
 ``Global`` one needs a platform that knows where on the Earth it is. The simulator does when its platform
