@@ -245,12 +245,16 @@ TEST_F(RestartRecordTest, WritesNothingWhenNothingHasChanged) {
   const Progress progress{
       .arguments = {}, .keys = {{"left", std::numeric_limits<double>::quiet_NaN()}}, .nodes = {}};
   SavedState record{folder};
-  record.keep(route, 0, std::make_shared<const Progress>(progress));
-  record.settle(1min);
-  std::filesystem::remove(file);
-  record.keep(route, 0, std::make_shared<const Progress>(progress));
-  record.settle(1min);
-  EXPECT_FALSE(std::filesystem::exists(file));
+  const auto written_at = [&](double uptime) {
+    std::filesystem::remove(file);
+    record.keep(route, uptime, std::make_shared<const Progress>(progress));
+    record.settle(1min);
+    return std::filesystem::exists(file);
+  };
+  EXPECT_TRUE(written_at(0));
+  std::this_thread::sleep_for(1100ms);
+  EXPECT_FALSE(written_at(9.9));
+  EXPECT_TRUE(written_at(10));
 }
 
 TEST_F(RestartRecordTest, SaysHowLongAgoTheMissionLastFlew) {
