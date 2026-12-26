@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { loadCoast } from "./coast";
 import { dotSize, lineUp } from "./labels";
 import "./map.css";
+import { theme } from "./theme";
 import { age } from "./value";
 import type { Robot } from "./robot";
 import { isOnMap, type Place } from "./track";
@@ -16,10 +17,11 @@ setWorkerUrl(workerUrl);
 const nearZoom = 16;
 const flightMs = 2500;
 const shoreTolerancePx = 1;
-const night = matchMedia("(prefers-color-scheme: dark)");
 const colors = () =>
-  night.matches ? { sea: "#17333f", land: "#4a4024", shore: "#a9b1ae" } : { sea: "#cfe5ef", land: "#f2dda4", shore: "#4d575c" };
-const trackColor = () => (night.matches ? "#ef7fc0" : "#a81f74");
+  theme.get() === "dark"
+    ? { sea: "#10222c", land: "#26313a", shore: "#4b5b66" }
+    : { sea: "#d3e6ee", land: "#f4f2ec", shore: "#a9b4ba" };
+const trackColor = () => (theme.get() === "dark" ? "#5cc8e8" : "#0b7394");
 
 const nothing = { type: "FeatureCollection" as const, features: [] };
 const lines = (legs: Place[][]) => ({
@@ -143,9 +145,9 @@ export function MapView(props: { robots: Robot[]; choice: Choice; choose: (choic
       opened.setPaintProperty("shore", "line-color", shore);
       for (const mark of marks.values()) mark.recolor();
     };
-    night.addEventListener("change", recolor);
+    const forget = theme.follow(recolor);
     return () => {
-      night.removeEventListener("change", recolor);
+      forget();
       opened.remove();
       marks.clear();
     };

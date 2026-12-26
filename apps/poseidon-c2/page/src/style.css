@@ -1,93 +1,210 @@
 :root {
   color-scheme: light dark;
-  --paper: light-dark(#fffdf6, #10181c);
-  --ink: light-dark(#1c2226, #e9e6da);
-  --soft: light-dark(#4d575c, #a9b1ae);
-  --rule: light-dark(#d8d2bd, #34424a);
-  --magenta: light-dark(#a81f74, #ef7fc0);
-  --blue: light-dark(#1d5f8a, #7fc0e6);
-  --green: light-dark(#2f6b3a, #8fce9b);
+  --ground: light-dark(#eef1f3, #0c1115);
+  --paper: light-dark(#ffffff, #151c22);
+  --raised: light-dark(#f5f7f8, #1e272f);
+  --ink: light-dark(#141b20, #e8edf0);
+  --soft: light-dark(#56626b, #9aa8b2);
+  --rule: light-dark(#dde3e7, #2a353e);
+  --edge: light-dark(#a3afb7, #56646f);
+  --blue: light-dark(#0b7394, #5cc8e8);
+  --blue-wash: light-dark(#e0f2f8, #112f3d);
+  --yellow: light-dark(#e0a100, #ffcb3d);
+  --sequence: light-dark(#2f6fde, #3a74dd);
+  --fallback: light-dark(#8a48d6, #8b51d6);
+  --parallel: light-dark(#0b8276, #0f7f75);
+  --green: light-dark(#1f7a43, #6fd296);
+  --red: light-dark(#c4283a, #ff5f69);
+  --red-wash: light-dark(#fdebec, #3d1c22);
+  --stop: light-dark(#c4283a, #d23c4c);
+  --shadow: 0 1px 2px light-dark(#141b2014, #0006), 0 4px 16px light-dark(#141b200d, #0004);
+}
+[data-theme="light"] {
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
 }
 * {
   box-sizing: border-box;
 }
 body {
   margin: 0;
-  background: var(--paper);
+  background: var(--ground);
   color: var(--ink);
-  font: 16px/1.4 Overpass, sans-serif;
+  font: 14px/1.45 "Inter Variable", sans-serif;
 }
 #page {
   display: grid;
-  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 2fr);
+  grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 2fr);
+  gap: 8px 12px;
   height: 100dvh;
+  padding: 0 12px 12px;
+}
+#page > header {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+}
+#page > header img {
+  width: 22px;
+}
+#page > header .plain {
+  margin-inline-start: auto;
 }
 #page > nav {
-  grid-column: 1 / -1;
   max-height: 40dvh;
   overflow: auto;
 }
 #page > main {
+  grid-area: 2 / 2 / -1 / 2;
   overflow: auto;
+  background: var(--paper);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
 }
 h1,
 h2,
 h3,
+h4,
 p {
   margin: 0;
 }
 h1 {
-  font-size: 20px;
-  margin-inline-end: 12px;
+  font-size: 15px;
+  font-weight: 650;
 }
 h2 {
-  font-size: 26px;
-  line-height: 1.1;
+  overflow-wrap: anywhere;
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
 }
 h3 {
-  font-size: 16px;
+  font-size: 14px;
+  font-weight: 650;
+}
+b,
+strong {
+  font-weight: 600;
+}
+small {
+  font-size: 12px;
 }
 button {
+  min-height: 36px;
+  padding: 4px 14px;
   font: inherit;
+  font-weight: 550;
   color: inherit;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
   cursor: pointer;
 }
+button:hover {
+  background: var(--raised);
+}
+button:disabled {
+  color: var(--soft);
+  background: none;
+  cursor: default;
+}
+input:not([type="range"]) {
+  max-width: 100%;
+  min-height: 36px;
+  padding: 2px 10px;
+  font: inherit;
+  color: inherit;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+::placeholder {
+  color: var(--soft);
+  opacity: 1;
+}
+.plain {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.icon {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 :focus-visible {
-  outline: 3px solid var(--blue);
+  outline: 2px solid var(--blue);
   outline-offset: 2px;
 }
 .alarm {
   overflow-wrap: anywhere;
-  color: var(--magenta);
-  font-weight: 700;
+  color: var(--red);
+  font-weight: 600;
 }
 
 nav {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
-  border-bottom: 2px solid var(--ink);
+  display: grid;
+  grid-auto-rows: max-content;
+  background: var(--paper);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  padding: 6px;
 }
 nav button {
+  display: grid;
+  grid-template-columns: auto minmax(0, auto) minmax(40%, 1fr);
+  align-items: center;
+  gap: 10px;
   min-height: 40px;
-  padding: 4px 14px;
   background: none;
-  border: 1px solid var(--soft);
-  border-radius: 4px;
-  font-weight: 700;
+  border: 0;
+  font-weight: 600;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+nav button::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border: 3px solid var(--edge);
+  border-radius: 50%;
+}
+nav button.flying::before {
+  border-color: var(--yellow) var(--yellow) var(--yellow) transparent;
+  animation: turn 1.4s linear infinite;
+}
+@keyframes turn {
+  to {
+    rotate: 1turn;
+  }
+}
+nav button:is(.failed, .alarmed)::before {
+  background: var(--red);
+  border-color: var(--red);
+  border-radius: 2px;
 }
 nav button[aria-pressed="true"] {
-  background: var(--ink);
-  color: var(--paper);
-}
-nav button.alarmed {
-  border: 2px dashed var(--magenta);
+  background: var(--blue-wash);
 }
 nav small {
-  font-weight: 400;
-  margin-inline-start: 6px;
+  color: var(--soft);
+  font-weight: 450;
+  text-align: end;
+}
+nav .alarmed small {
+  color: var(--red);
 }
 .empty {
   padding: 16px;
@@ -96,12 +213,12 @@ nav small {
 main > header {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: 5;
   display: grid;
   gap: 8px;
-  padding: 12px 16px;
+  padding: 14px 20px;
   background: var(--paper);
-  border-bottom: 2px solid var(--ink);
+  border-bottom: 1px solid var(--rule);
 }
 .robot {
   display: flex;
@@ -109,29 +226,48 @@ main > header {
   align-items: start;
   gap: 16px;
 }
+.robot > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 2px;
+}
+.robot p:not(.mission) {
+  color: var(--soft);
+}
 .mission {
-  font-weight: 700;
+  font-weight: 600;
 }
 .stop {
-  flex: none;
-  min-width: 120px;
-  min-height: 56px;
-  padding: 4px 20px;
-  background: var(--magenta);
-  color: var(--paper);
+  flex: 0 1 auto;
+  max-width: 50%;
+  min-width: 128px;
+  min-height: 52px;
+  padding: 4px 22px;
+  background: var(--stop);
+  color: #fff;
   border: 0;
-  border-radius: 4px;
-  font-size: 20px;
-  font-weight: 700;
+  border-radius: 10px;
+  font-size: 17px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  font-weight: 650;
+}
+.stop:hover {
+  background: color-mix(in oklab, var(--stop), #000 12%);
 }
 .notices {
   display: grid;
-  gap: 4px;
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--rule);
+  gap: 6px;
+  padding: 14px 20px 0;
 }
 .notices:empty {
   display: none;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .details {
@@ -142,34 +278,46 @@ main > header {
 table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 15px;
   font-variant-numeric: tabular-nums;
 }
 th,
 td {
-  padding: 5px 16px;
+  padding: 7px 8px;
   text-align: start;
   vertical-align: top;
   border-bottom: 1px solid var(--rule);
 }
-tbody th {
-  font-weight: 400;
-  white-space: nowrap;
-}
-td {
-  overflow-wrap: anywhere;
+th:first-child {
+  padding-inline-start: 20px;
 }
 td:last-child,
 th:last-child {
+  padding-inline-end: 20px;
   text-align: end;
   white-space: nowrap;
+  color: var(--soft);
+}
+thead th {
+  color: var(--soft);
+  font-size: 12px;
+  font-weight: 550;
+}
+tbody th {
+  font-weight: 450;
+  white-space: nowrap;
+}
+tbody th small {
+  color: var(--soft);
+}
+td {
+  overflow-wrap: anywhere;
 }
 .none,
 .old {
   color: var(--soft);
 }
 .faults {
-  padding: 5px 16px;
+  padding: 7px 20px;
 }
 .faults ul {
   margin: 0;
@@ -182,16 +330,29 @@ th:last-child {
   overflow-wrap: anywhere;
 }
 .faults time {
-  font-weight: 700;
+  font-weight: 600;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  nav button.flying::before {
+    animation: none;
+  }
+}
 @media (max-width: 900px) {
   #page {
-    display: block;
+    display: grid;
+    grid-template: none / minmax(0, 1fr);
     height: auto;
   }
+  #page > nav {
+    max-height: 25dvh;
+  }
   #page > main {
+    grid-area: auto;
     overflow: visible;
+  }
+  main > header {
+    border-radius: 12px 12px 0 0;
   }
   .details {
     display: flex;
@@ -216,5 +377,8 @@ th:last-child {
   }
   tbody td {
     padding-top: 0;
+  }
+  tbody td:nth-child(2) {
+    padding-inline-start: 20px;
   }
 }

@@ -4,6 +4,7 @@ import { type Builder, nodeOf, type Piece } from "./builder";
 import "./builder.css";
 import { type Draft, find, portLines, toDefinition, type Where } from "./draft";
 import { NodeKind, type NodeManifest, PortDirection, type PortSpec, TypeKind } from "./generated/poseidon/triton/v1/triton_pb";
+import { Icon, iconOf } from "./icons";
 import { offers } from "./offers";
 import type { Robot } from "./robot";
 import { type Card, CardView, TreeView } from "./tree";
@@ -77,7 +78,8 @@ function Palette({ builder }: { builder: Builder }) {
         <h4>{kindWord(kind)}</h4>
         {ofKind.map(({ type, description }) => (
           <button key={type} title={description} draggable onDragStart={drag({ type })} onClick={() => builder.place({ type })}>
-            {type}
+            <Icon name={iconOf(type, kindWord(kind))} />
+            <span>{type}</span>
           </button>
         ))}
       </section>
