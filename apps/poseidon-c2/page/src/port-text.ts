@@ -3,6 +3,7 @@ import { isMap, isScalar, isSeq, parseDocument, type Scalar } from "yaml";
 import {
   type PortBinding,
   PortBindingSchema,
+  TypeKind,
   type TypeRef,
   type Value,
   type ValueSchema,
@@ -25,7 +26,7 @@ const units = [
 function floatText(number: number) {
   if (Number.isNaN(number)) return ".nan";
   if (!Number.isFinite(number)) return number < 0 ? "-.inf" : ".inf";
-  const text = String(number);
+  const text = Object.is(number, -0) ? "-0" : String(number);
   return /[.e]/.test(text) ? text : `${text}.0`;
 }
 
@@ -51,6 +52,7 @@ function exactLeaf(value: Value, type: TypeRef | undefined, types: Types) {
       return durationText(kind.value);
     case "timeNs":
       return JSON.stringify(timeText(kind.value));
+    case "enumValue":
     case "idValue":
       return JSON.stringify(leafText(value, type, types));
     default:
@@ -75,9 +77,10 @@ function readScalar(yaml: Scalar): Sent["kind"] {
     if (text === "true" || text === "false") return { case: "boolValue", value: text === "true" };
     const whole = /^[-+]?\d+$/.test(text) ? BigInt(text) : undefined;
     if (whole !== undefined && whole === BigInt.asIntN(64, whole)) return { case: "intValue", value: whole };
-    if (/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(text)) return { case: "floatValue", value: Number(text) };
-    if (/^[-+]?\.inf$/i.test(text)) return { case: "floatValue", value: text.startsWith("-") ? -Infinity : Infinity };
-    if (/^\.nan$/i.test(text)) return { case: "floatValue", value: NaN };
+    const number = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(text) ? Number(text) : NaN;
+    if (Number.isFinite(number)) return { case: "floatValue", value: number };
+    if (/^[-+]?\.(inf|Inf|INF)$/.test(text)) return { case: "floatValue", value: text.startsWith("-") ? -Infinity : Infinity };
+    if (/^\.(nan|NaN|NAN)$/.test(text)) return { case: "floatValue", value: NaN };
   }
   return { case: "stringValue", value: text };
 }
@@ -95,9 +98,12 @@ function read(yaml: unknown, type: TypeRef | undefined, types: Types): Sent {
   const given = new Map(yaml.items.map(({ key, value }) => [sourceOf(key), value]));
   const unknown = [...given.keys()].find((name) => !fields.some((field) => field.name === name));
   if (unknown !== undefined) throw new Error(`has no field '${unknown}'`);
-  const items = fields.map(({ name, type: ofField, defaultValue }) =>
-    given.has(name) ? read(given.get(name), ofField, types) : (defaultValue ?? {}),
-  );
+  const items = fields.map(({ name, type: ofField, defaultValue }) => {
+    const isOptional = ofField?.kind === TypeKind.OPTIONAL;
+    if (!given.has(name)) return (isOptional && defaultValue) || {};
+    if (!isOptional && isNothing(given.get(name))) throw new Error(`has nothing in its field '${name}'`);
+    return read(given.get(name), ofField, types);
+  });
   return { kind: { case: "structValue", value: { items } } };
 }
 

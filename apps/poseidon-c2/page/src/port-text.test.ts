@@ -16,6 +16,11 @@ const types: Types = new Map([
         { name: "x", type: float },
         { name: "y", type: float, defaultValue: { kind: { case: "floatValue", value: 7 } } },
         { name: "depth", type: { kind: TypeKind.OPTIONAL, element: float } },
+        {
+          name: "speed",
+          type: { kind: TypeKind.OPTIONAL, element: float },
+          defaultValue: { kind: { case: "floatValue", value: 2.5 } },
+        },
       ],
     }),
   ],
@@ -29,6 +34,7 @@ const kinds = (text: string) => {
 test.each<[Kind, string]>([
   [{ case: "floatValue", value: 50.123456789012 }, "50.123456789012"],
   [{ case: "floatValue", value: 3 }, "3.0"],
+  [{ case: "floatValue", value: -0 }, "-0.0"],
   [{ case: "floatValue", value: 1e-7 }, "1e-7"],
   [{ case: "floatValue", value: 1e21 }, "1e+21"],
   [{ case: "floatValue", value: -Infinity }, "-.inf"],
@@ -53,9 +59,13 @@ test.each<[Kind, string]>([
   expect(portText(create(PortBindingSchema, { to: { case: "literal", value: { kind } } }), undefined, types)).toBe(text);
 });
 
-test("the fields of a struct go in the order of its type, and one that is left out has its default", () => {
-  expect(kinds("{ depth: 2, x: 1.5 }")).toEqual([1.5, 7, 2n]);
-  expect(kinds("{ x: 1.5, y: 0, depth: ~ }")).toEqual([1.5, 0n, undefined]);
+test("the fields of a struct go in the order of its type", () => {
+  expect(kinds("{ speed: 3, depth: 2, y: 0, x: 1.5 }")).toEqual([1.5, 0n, 2n, 3n]);
+});
+
+test("a field that is left out is left to the robot, but an optional one has its default", () => {
+  expect(kinds("{ x: 1.5 }")).toEqual([1.5, undefined, undefined, 2.5]);
+  expect(kinds("{ x: 1.5, speed: ~ }")).toEqual([1.5, undefined, undefined, undefined]);
 });
 
 test("a key, and a port that is left out, are told apart from a text", () => {
@@ -67,6 +77,7 @@ test("a key, and a port that is left out, are told apart from a text", () => {
 
 test.each([
   ["{ x: 1, z: 2 }", "port 'to' has no field 'z'"],
+  ["{ x: Null }", "port 'to' has nothing in its field 'x'"],
   ["[$nav.depth]", "port 'to' has a key inside a list or a map"],
   ["{ x: 1, x: 2 }", "port 'to' Map keys must be unique"],
 ])("%s is not sent: %s", (text, why) => {
@@ -76,9 +87,16 @@ test.each([
 test("a list of structs keeps every digit, and comes back as it was", () => {
   const list = { kind: TypeKind.LIST, element: { kind: TypeKind.OPTIONAL, element: point } };
   const places = create(TypeRefSchema, { kind: TypeKind.OPTIONAL, element: list });
-  const text = "[{x: 50.123456789012, y: 1.0, depth: ~}, ~]";
+  const text = "[{x: 50.123456789012, y: 1.0, depth: ~, speed: 2.0}, ~]";
   const back = toBinding("to", text, places, types);
   expect(portText(back, places, types)).toBe(text);
+});
+
+test("a label of an enum is written as a text, as it can be a word for nothing", () => {
+  const mode = create(TypeRefSchema, { kind: TypeKind.ENUM, name: "example.Mode" });
+  const modes: Types = new Map([["example.Mode", create(TypeDescriptorSchema, { labels: ["Transit", "Null"] })]]);
+  const kind: Kind = { case: "enumValue", value: 1 };
+  expect(portText(create(PortBindingSchema, { to: { case: "literal", value: { kind } } }), mode, modes)).toBe('"Null"');
 });
 
 test("an id is written as a text", () => {
@@ -92,6 +110,12 @@ test.each([
   [".5", 0.5],
   ["9223372036854775807", 9223372036854775807n],
   ["99999999999999999999", 1e20],
+  ["1e400", "1e400"],
+  ["9".repeat(400), "9".repeat(400)],
+  [".INF", Infinity],
+  [".iNf", ".iNf"],
+  [".NAN", NaN],
+  [".Nan", ".Nan"],
   ["Null", undefined],
 ])("%s is read as the Core reads it", (text, value) => {
   const { to } = toBinding("to", `[${text}]`, undefined, types);
