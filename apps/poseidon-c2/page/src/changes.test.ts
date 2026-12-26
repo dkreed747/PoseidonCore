@@ -16,14 +16,14 @@ const { SUCCESS, RUNNING } = NodeStatus;
 const statuses = (all: Record<string, NodeStatus>) => new Map(Object.entries(all));
 const opsTo = (after: DraftNode) =>
   toOps(changesBetween(flies, after), { manifests, types: new Map() }).map(({ op }) => {
-    if (op.case === "insert") return `insert ${op.value.node!.type} under ${op.value.parent} at ${op.value.position}`;
+    if (op.case === "insert") return `insert ${op.value.node!.type}${op.value.node!.ports.length || ""} under ${op.value.parent} at ${op.value.position}`;
     if (op.case === "set") return `set ${op.value.node} ${op.value.binding!.port} ${op.value.binding!.to.case}`;
     return `remove ${op.value?.node}`;
   });
 
 test("a removed node takes what is below it along, and new ones go where they stand once it is gone", () => {
   const after = node(1, "Sequence", [
-    node(6, "Fly"),
+    node(6, "Fly", [], { speed: " " }),
     node(2, "Fly", [], { speed: " ", level: "$deep" }),
     node(7, "Retry", [node(8, "Fly")]),
     node(3, "Fly"),
@@ -88,5 +88,6 @@ test("after an edit the draft, and each one before it, has the numbers and the t
   const ops = changesBetween(now, over.carry(typedOn).root!).map(({ what, node: { id } }) => `${what} ${id}`);
   expect(ops).toEqual(["set 6", "new 10"]);
   expect(over.carry(typedOn).lastId).toBe(10);
+  expect(over.last).toBe(6);
   expect(carryOver(remove(sent, 8).root!, now, 5)).toBeUndefined();
 });
