@@ -90,6 +90,9 @@
   fill: var(--blue);
   stroke: var(--paper);
 }
+.pointer.bare .heading {
+  display: none;
+}
 .dots .pointer {
   display: none;
 }

@@ -17,14 +17,16 @@ export const nextTo = (last: Place | undefined, [longitude, latitude]: Place): P
 
 const eastPerDegree = (latitude: number) => metresPerDegree * Math.cos((latitude * Math.PI) / 180);
 
+type Fix = { place: Place; at: number };
+
 export class Track {
   place?: Place;
   placedAt = 0;
-  legs: Place[][] = [];
+  legs: Fix[][] = [];
   points = 0;
   changes = 0;
 
-  private recent: { place: Place; at: number }[] = [];
+  private recent: Fix[] = [];
   private lost = true;
   private keepsEvery = 1;
   private heardInLeg = 0;
@@ -55,6 +57,11 @@ export class Track {
     return isOnMap(then) ? [place, then] : [];
   }
 
+  history(ms: number): Place[][] {
+    const from = this.placedAt - ms;
+    return this.legs.map((leg) => leg.filter(({ at }) => at >= from).map(({ place }) => place)).filter((leg) => leg.length > 0);
+  }
+
   cut() {
     this.lost = true;
     this.recent = [];
@@ -71,7 +78,7 @@ export class Track {
     }
     this.lost = false;
     const leg = this.legs.at(-1)!;
-    const last = leg.at(-1);
+    const last = leg.at(-1)?.place;
     const next = nextTo(last, place);
     if (last?.[0] === next[0] && last[1] === next[1]) return;
     const lastIsKept = this.heardInLeg === 0 || (this.heardInLeg - 1) % this.keepsEvery === 0;
@@ -79,7 +86,7 @@ export class Track {
       leg.pop();
       --this.points;
     }
-    leg.push(next);
+    leg.push({ place: next, at: writtenAt });
     ++this.heardInLeg;
     ++this.changes;
     if (++this.points > pointsKept) this.thin();

@@ -1,0 +1,73 @@
+.settings-menu {
+  position: fixed;
+  inset: auto 24px 24px auto;
+  z-index: 10;
+  width: 440px;
+  max-height: calc(100dvh - 280px);
+  overflow: auto;
+  padding: 18px 20px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+.settings-menu h3 {
+  padding-top: 16px;
+  color: var(--soft);
+}
+.settings-menu > p {
+  padding-top: 10px;
+  color: var(--soft);
+  font-size: 12px;
+}
+.setting {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.setting .choice {
+  flex: none;
+}
+.setting span {
+  display: grid;
+  font-weight: 550;
+}
+.setting small {
+  color: var(--soft);
+  font-weight: 450;
+}
+.setting .choice button {
+  display: block;
+}
+.setting .choice button::first-letter {
+  text-transform: uppercase;
+}
+.plain[aria-expanded="true"] {
+  background: var(--blue-wash);
+}
+
+@media (max-width: 900px) {
+  .settings-menu {
+    position: static;
+    width: auto;
+    max-height: 25dvh;
+  }
+  .settings-menu:has(+ nav .alarmed) {
+    max-height: calc(25dvh - 60px);
+  }
+  .settings-menu:has(+ nav .alarmed ~ .alarmed),
+  #page > .settings-menu:has(+ nav .alarmed ~ .alarmed) + nav {
+    max-height: calc(12.5dvh - 4px);
+  }
+  .settings-menu + nav:not(:has(.alarmed)),
+  .settings-menu + nav button:not(.alarmed) {
+    display: none;
+  }
+  .setting {
+    flex-wrap: wrap;
+  }
+}

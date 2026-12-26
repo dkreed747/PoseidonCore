@@ -54,7 +54,9 @@ body {
 #page > header img {
   width: 22px;
 }
-#page > header .plain {
+#page > header .tools {
+  display: flex;
+  gap: 4px;
   margin-inline-start: auto;
 }
 #page > nav {
