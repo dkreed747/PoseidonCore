@@ -10,7 +10,7 @@ import { offers } from "./offers";
 import type { Robot } from "./robot";
 import { Library, treeWords } from "./library";
 import { useSetting } from "./setting";
-import { type Card, CardView, treeDirection, TreeView } from "./tree";
+import { type Card, CardView, type Statuses, treeDirection, TreeView } from "./tree";
 import { bareName, kindWord, shortKey, shortType, toText, type Types, typeText } from "./value";
 
 const pieceFormat = "application/x-poseidon-node";
@@ -35,18 +35,19 @@ export function whereOn({ currentTarget, clientX, clientY }: Pick<DragEvent, "cu
   return part > 0.7 ? "after" : "inside";
 }
 
-type Editing = { editor: Editor; draft: Draft; chosen: number; wrong: ReadonlySet<string> };
+type Marks = ReadonlyMap<number, string>;
+type Editing = { editor: Editor; marks?: Marks; draft: Draft; chosen: number; wrong: ReadonlySet<string> };
 const EditingContext = createContext<Editing | undefined>(undefined);
 
 const EditCard = memo((props: NodeProps<Card>) => {
-  const { editor, draft, chosen, wrong } = useContext(EditingContext)!;
+  const { editor, marks, draft, chosen, wrong } = useContext(EditingContext)!;
   const [where, setWhere] = useState<Where>();
   const id = Number(props.id);
   const isChosen = chosen === id;
   const node = find(draft.root, id);
   return (
     <div
-      className={`edit-card nopan ${where ?? ""} ${isChosen ? "chosen" : ""} ${wrong.has(props.id) ? "wrong" : ""}`}
+      className={`edit-card nopan ${where ?? ""} ${isChosen ? "chosen" : ""} ${wrong.has(props.id) ? "wrong" : ""} ${marks?.get(id) ?? ""}`}
       title={node && portLines(node).join("\n")}
       role="button"
       tabIndex={0}
@@ -214,20 +215,20 @@ function OpenedNotice({ builder }: { builder: Builder }) {
   );
 }
 
-function verdict({ draft, refusals, isChecked, checkTrouble }: Editor) {
+export function verdict({ draft, refusals, isChecked, checkTrouble }: Editor) {
   if (!draft.root) return "";
   if (isChecked) return refusals.length ? "The robot cannot fly this yet:" : "The robot can fly this.";
   return checkTrouble ? `The robot did not check this: ${checkTrouble}.` : "Asking the robot.";
 }
 
-type BenchProps = { robot: Robot; editor: Editor; children: ReactNode };
+type BenchProps = { robot: Robot; editor: Editor; marks?: Marks; statuses?: Statuses; children?: ReactNode };
 
-function Bench({ robot, editor, children }: BenchProps) {
+export function Bench({ robot, editor, marks, statuses = noStatuses, children }: BenchProps) {
   const { draft, refusals, manifests, chosen } = editor;
   const edges = edgeWords[useSetting(treeDirection)];
   const root = useMemo(() => draft.root && toDefinition(draft.root), [draft.root]);
   const wrong = useMemo(() => editor.wrongNodes, [refusals]);
-  const editing = useMemo(() => ({ editor, draft, chosen, wrong }), [editor, draft, chosen, wrong]);
+  const editing = useMemo(() => ({ editor, marks, draft, chosen, wrong }), [editor, marks, draft, chosen, wrong]);
   return (
     <div className="bench">
       <Palette editor={editor} />
@@ -238,7 +239,7 @@ function Bench({ robot, editor, children }: BenchProps) {
               root={root}
               manifests={manifests}
               types={robot.types}
-              statuses={noStatuses}
+              statuses={statuses}
               marked={[]}
               words={verdict(editor)}
               cards={editCards}

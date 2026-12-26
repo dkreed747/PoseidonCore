@@ -21,7 +21,7 @@ with no adapter for a real autopilot.
 | Plugins | Behaviors, conditions, vehicles and links in C++, each tested without a Core |
 | Vehicles | A simulated underwater and a simulated surface vehicle in the image. An adapter for [HoloOcean](https://github.com/dkreed747/poseidoncore/blob/main/plugins/holoocean/README.md), which you build yourself |
 | Teams | Robots hear each other over a network or a simulated radio, and a mission reads what another robot shares, by its role. Two scouts and a chaser hunt a target in the built-in simulator |
-| Operating | `poseidon` on the command line, and an API with clients in Python and C++ to copy. On the web page Poseidon C2: a map, the tree as it flies, a look back at a failure, a stop, and building a mission or opening a saved one, saving and starting it |
+| Operating | `poseidon` on the command line, and an API with clients in Python and C++ to copy. On the web page Poseidon C2: a map, the tree as it flies, a look back at a failure, a stop, and building a mission or opening a saved one, saving and starting it, and changing the one that flies |
 
 ### What does not work yet
 
@@ -30,7 +30,7 @@ with no adapter for a real autopilot.
 | A real vehicle | There is no adapter for ArduPilot ([#533](https://github.com/dkreed747/poseidoncore/issues/533)) or another autopilot. You write your own, as a plugin |
 | Avoiding things | Nothing steers around an obstacle or another robot. In the built-in simulator robots pass through each other ([#587](https://github.com/dkreed747/poseidoncore/issues/587)) |
 | Proof of who commands | Whoever reaches a Core can say it is the supervisor. Use a trusted network only ([#56](https://github.com/dkreed747/poseidoncore/issues/56)) |
-| The rest of Poseidon C2 | It cannot change a mission in flight ([#600](https://github.com/dkreed747/poseidoncore/issues/600)) or give one its inputs ([#601](https://github.com/dkreed747/poseidoncore/issues/601)). The command line can |
+| The rest of Poseidon C2 | It cannot give a mission its inputs ([#601](https://github.com/dkreed747/poseidoncore/issues/601)). The command line can |
 | Teams by sound | With frames of 32 bytes, as HoloOcean's modem has them unless told otherwise, a robot's role does not arrive, so a mission cannot read from it ([#611](https://github.com/dkreed747/poseidoncore/issues/611)). The sound and the hunt have not run in HoloOcean itself, only on a stand-in for it |
 | Passing on for others | A robot hears of one that is out of its own reach, but gets no shared values from it ([#190](https://github.com/dkreed747/poseidoncore/issues/190)), and cannot pass a command on to it ([#191](https://github.com/dkreed747/poseidoncore/issues/191)) |
 | HoloOcean on Linux | The adapter runs on Windows with Docker Desktop only ([#67](https://github.com/dkreed747/poseidoncore/issues/67)) |
