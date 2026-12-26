@@ -1,6 +1,7 @@
 import { create, type DescMessage, fromBinary, type MessageInitShape, toBinary } from "@bufbuild/protobuf";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { type Around, Builder } from "./builder";
+import { Builder } from "./builder";
+import type { Around } from "./editor";
 import {
   CheckTreeReplySchema,
   CheckTreeRequestSchema,

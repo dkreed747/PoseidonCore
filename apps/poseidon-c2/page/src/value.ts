@@ -25,8 +25,8 @@ export function age(ms: number) {
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
-const withoutOptional = (type: TypeRef | undefined) => (type?.kind === TypeKind.OPTIONAL ? type.element : type);
-const fieldsOf = (type: TypeRef | undefined, types: Types) => types.get(withoutOptional(type)?.name ?? "")?.fields ?? [];
+export const withoutOptional = (type: TypeRef | undefined) => (type?.kind === TypeKind.OPTIONAL ? type.element : type);
+export const fieldsOf = (type: TypeRef | undefined, types: Types) => types.get(withoutOptional(type)?.name ?? "")?.fields ?? [];
 
 export function placeKeyIn(keys: KeySpec[], types: Types) {
   const places = new Set<string>();
@@ -60,35 +60,40 @@ export function toPlace(value: Value | undefined, type: TypeRef | undefined, typ
   return longitude === undefined || latitude === undefined ? undefined : [longitude, latitude];
 }
 
-export function toText(value: Value | undefined, type: TypeRef | undefined, types: Types): string {
-  const inside = withoutOptional(type);
-  if (!value?.kind.case) return "~";
-  const { kind } = value;
+export function leafText({ kind }: Value, type: TypeRef | undefined, types: Types) {
   switch (kind.case) {
     case "floatValue":
       return Number.isInteger(kind.value) ? kind.value.toFixed(1) : String(+kind.value.toPrecision(9));
     case "stringValue":
       return JSON.stringify(kind.value);
     case "enumValue":
-      return types.get(inside?.name ?? "")?.labels[kind.value] ?? String(kind.value);
+      return types.get(type?.name ?? "")?.labels[kind.value] ?? String(kind.value);
     case "durationNs":
       return `${Number(kind.value) / 1e9}s`;
     case "timeNs":
       return new Date(Number(kind.value / 1_000_000n)).toISOString();
     case "idValue":
       return hex(kind.value).replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-");
-    case "listValue":
-      return `[${kind.value.items.map((item) => toText(item, inside?.element, types)).join(", ")}]`;
-    case "structValue": {
-      const fields = fieldsOf(inside, types);
-      const items = kind.value.items.map(
-        (item, i) => `${fields[i]?.name ?? i}: ${toText(item, fields[i]?.type, types)}`,
-      );
-      return `{${items.join(", ")}}`;
-    }
     default:
       return String(kind.value);
   }
+}
+
+export function toText(value: Value | undefined, type: TypeRef | undefined, types: Types, toLeaf = leafText): string {
+  const inside = withoutOptional(type);
+  if (!value?.kind.case) return "~";
+  const { kind } = value;
+  if (kind.case === "listValue") {
+    return `[${kind.value.items.map((item) => toText(item, inside?.element, types, toLeaf)).join(", ")}]`;
+  }
+  if (kind.case === "structValue") {
+    const fields = fieldsOf(inside, types);
+    const items = kind.value.items.map(
+      (item, i) => `${fields[i]?.name ?? i}: ${toText(item, fields[i]?.type, types, toLeaf)}`,
+    );
+    return `{${items.join(", ")}}`;
+  }
+  return toLeaf(value, inside, types);
 }
 
 export function typeText(type?: TypeRef): string {

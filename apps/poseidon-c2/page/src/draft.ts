@@ -169,10 +169,9 @@ function nodeLines(node: DraftNode): string[] {
   ];
 }
 
-export function toFile(draft: Draft, manifests: Manifests, vehicleKeys: ReadonlySet<string>) {
-  const { name, root, kept } = draft;
+export function toFile({ name, root, kept }: Draft, ownKeys: ReadonlyMap<string, string>) {
   if (!root) return "";
-  const own = [...ownKeys(draft, manifests, vehicleKeys)];
+  const own = [...ownKeys];
   return [
     "poseidon: 1",
     `tree: ${JSON.stringify(name)}`,

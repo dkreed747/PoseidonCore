@@ -46,7 +46,8 @@ const manifests = new Map(
 );
 
 test("a mission goes back as it came, with what the page only keeps", () => {
-  expect(toFile(fromFile(saved), manifests, new Set())).toBe(`poseidon: 1
+  const draft = fromFile(saved);
+  expect(toFile(draft, ownKeys(draft, manifests, new Set()))).toBe(`poseidon: 1
 tree: "true"
 role: 123
 fallback: none
