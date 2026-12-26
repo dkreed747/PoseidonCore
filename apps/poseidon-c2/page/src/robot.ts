@@ -26,6 +26,7 @@ import {
 } from "./generated/poseidon/triton/v1/triton_pb";
 import { Boot } from "./boot";
 import { Builder } from "./builder";
+import { FlightEdit } from "./flight-edit";
 import type { Live } from "./live";
 import { LookBack } from "./record";
 import { remember } from "./setting";
@@ -56,12 +57,14 @@ export class Robot {
   trouble = "";
   lookBack?: LookBack;
   isBuilding = false;
+  isEditing = false;
   stopping: "" | "sent" | "unconfirmed" | "confirmed" = "";
   confirmedAt?: Date;
   stopTrouble = "";
   isChangingControl = false;
 
   readonly builder: Builder;
+  readonly flightEdit: FlightEdit;
 
   private keys: KeySpec[] = [];
   private placeKey?: KeySpec;
@@ -79,6 +82,7 @@ export class Robot {
     private readonly changed: () => void,
   ) {
     this.builder = new Builder(id, () => this.around, changed);
+    this.flightEdit = new FlightEdit(id, () => this.around, changed);
   }
 
   get summary() {
@@ -93,8 +97,16 @@ export class Robot {
     return !!this.summary && (this.summary.fallbackActive || !onTheGround.includes(this.summary.state));
   }
 
+  get missionFlies() {
+    return this.summary?.state === MissionState.RUNNING;
+  }
+
+  get canEdit() {
+    return this.missionFlies && this.boot.hasMissionTree && !this.isEditing;
+  }
+
   get isLive() {
-    return !this.lookBack && !this.isBuilding;
+    return !this.lookBack && !this.isBuilding && !this.isEditing;
   }
 
   get stopIsOpen() {
@@ -117,6 +129,12 @@ export class Robot {
       mission: `${this.boot.number} ${state} ${libraryId} ${fallbackActive}`,
       stops: this.stops,
       isStopping: this.stopping === "sent",
+      isFlying: this.missionFlies,
+      tree: this.missionFlies && this.boot.hasMissionTree ? this.boot.missionTree : undefined,
+      types: this.types,
+      running: Number(this.summary?.activeNode.split("/")[0]),
+      boot: this.boot.number,
+      heardAt: this.heardAt,
     };
   }
 
@@ -167,6 +185,7 @@ export class Robot {
       const isKnown = libraryId === boot.mission?.libraryId && state === boot.mission.state;
       if (!isKnown || boot.live.isBehind(latestSequence)) await this.askMission(boot, libraryId, state);
       await this.readTrees(boot);
+      if (this.isEditing) await this.keepEditing(boot);
       this.trouble = "";
     } catch (error) {
       this.trouble = reason(error);
@@ -214,6 +233,7 @@ export class Robot {
     this.lookBack?.leave();
     this.lookBack = undefined;
     this.isBuilding = false;
+    this.isEditing = false;
     this.changed();
   };
 
@@ -222,6 +242,14 @@ export class Robot {
     this.isBuilding = true;
     this.builderKnows = undefined;
     return this.look();
+  };
+
+  readonly edit = async () => {
+    this.backToNow();
+    this.isEditing = true;
+    this.flightEdit.learn(this.boot.manifests);
+    if (this.flightEdit.changes.length) this.flightEdit.follow();
+    else await this.flightEdit.open();
   };
 
   readonly startBuilt = async () => {
@@ -302,6 +330,12 @@ export class Robot {
     if (boot !== this.builderKnows) this.builder.learn(await this.readNodes());
     this.builderKnows = boot;
     await this.builder.askAgain();
+  }
+
+  private async keepEditing({ manifests }: Boot) {
+    if (manifests.size && manifests !== this.flightEdit.manifests) this.flightEdit.learn(manifests);
+    await this.flightEdit.askAgain();
+    this.flightEdit.follow();
   }
 
   private async readNodes() {

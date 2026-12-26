@@ -1,5 +1,6 @@
 import { BuilderView } from "./builder-view";
 import { ControlForm } from "./control-form";
+import { FlightEditView } from "./flight-edit-view";
 import { Drawn } from "./drawn";
 import { Lease, MissionState } from "./generated/poseidon/triton/v1/triton_pb";
 import { KeyTable } from "./key-table";
@@ -60,6 +61,11 @@ function Notices({ robot }: { robot: Robot }) {
       {robot.summary && (
         <p className="actions">
           <button onClick={() => void robot.lookBackAtFailure()}>Look back at the last failure</button>
+          {robot.canEdit && (
+            <button onClick={() => void robot.edit()}>
+              {robot.flightEdit.changes.length ? "Go on with the edit that is not sent" : "Edit the mission that flies"}
+            </button>
+          )}
           {!robot.isBuilding && <button onClick={() => void robot.build()}>Build a mission</button>}
         </p>
       )}
@@ -154,6 +160,8 @@ export function Panel({ robot, connected }: { robot: Robot; connected: boolean }
         <Notices robot={robot} />
         {robot.isBuilding ? (
           <BuilderView robot={robot} />
+        ) : robot.isEditing ? (
+          <FlightEditView robot={robot} />
         ) : robot.lookBack ? (
           <LookBackView lookBack={robot.lookBack} types={robot.types} leave={robot.backToNow} />
         ) : (
