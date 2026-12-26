@@ -171,12 +171,18 @@ void Trees::check(const msg::CheckTreeRequest& request, msg::CheckTreeReply& rep
 }
 
 void Trees::save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply,
-                 std::uint32_t flying) {
+                 std::uint32_t flying, const std::string& why_no_edit) {
   if (!library_->keeps()) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_NOT_WRITABLE, std::string{kNoFolder});
     return;
   }
   try {
+    if (!why_no_edit.empty() && drops_edits(request.file(), flying)) {
+      refuse(*reply.mutable_header(), msg::RESULT_CODE_PERMISSION_DENIED,
+             "this mission is saved already, and has edits that saving it again would drop. " +
+                 why_no_edit);
+      return;
+    }
     const auto drop_edits = [this, flying](const Revision& saved) {
       if (const std::uint32_t known = library_id(saved); known != flying) {
         drop(known);
@@ -192,6 +198,12 @@ void Trees::save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply,
   } catch (const std::exception& error) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_INTERNAL, error.what());
   }
+}
+
+bool Trees::drops_edits(std::string_view file, std::uint32_t flying) const {
+  const auto tree = library_->check(file);
+  const auto known = tree ? ids_.find(tree->revision.key()) : ids_.end();
+  return known != ids_.end() && known->second != flying && drafts_.contains(known->second);
 }
 
 void Trees::erase(const msg::DeleteTreeRequest& request, msg::DeleteTreeReply& reply,

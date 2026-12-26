@@ -21,7 +21,6 @@ using namespace poseidon::api;
 using namespace std::chrono_literals;
 using Turn = Exchange::Turn;
 
-// An exchange, and what each piece of work done so far wrote down.
 struct ExchangeTest : testing::Test {
   ExchangeTest() { exchange.publish({}, std::make_shared<msg::GetMissionStateReply>(), nullptr); }
   bool ask(const std::string& name, Turn turn, std::size_t operation = 0, std::size_t bytes = 0) {
@@ -45,7 +44,6 @@ struct ExchangeTest : testing::Test {
                 },
             .taken = {}};
   }
-  // Does all the work there is, as the API thread would.
   std::vector<std::string> work() {
     said.clear();
     while (auto next = exchange.next({}, 0ms)) {
@@ -53,7 +51,6 @@ struct ExchangeTest : testing::Test {
     }
     return said;
   }
-  // What the tick takes until there is nothing, by who gave it. It hands all of it back.
   std::vector<std::string> tick() {
     std::vector<std::string> givers;
     std::vector<Order> taken;
@@ -80,7 +77,6 @@ TEST_F(ExchangeTest, AReadNeverWaitsForTheTickAndACommandWaitsForTheOneBefore) {
   EXPECT_EQ(work(), (Names{"control", "read"}));
   EXPECT_EQ(tick(), Names{"start"});
   EXPECT_EQ(work(), (Names{"start", "edit"}));
-  // One nobody waits for, a change of control, holds up nothing.
   exchange.send({.command = Handoff{}, .principal = "handoff", .finish = {}, .taken = {}});
   EXPECT_TRUE(ask("edit", Turn::Command));
   EXPECT_EQ(work(), Names{"edit"});
@@ -88,11 +84,10 @@ TEST_F(ExchangeTest, AReadNeverWaitsForTheTickAndACommandWaitsForTheOneBefore) {
   EXPECT_EQ(work(), Names{});
 }
 
-// A lease does not lapse because the API thread is busy, or because there is no room.
 TEST_F(ExchangeTest, TheHolderIsHeardWhenItsRequestArrivesAndNotWhenItIsAnswered) {
   using Time = std::chrono::steady_clock::time_point;
   EXPECT_TRUE(ask("holder", Turn::Any));
-  EXPECT_EQ(exchange.heard("holder"), Time{});  // nobody asked about it yet
+  EXPECT_EQ(exchange.heard("holder"), Time{});
   EXPECT_TRUE(ask("other", Turn::Any));
   EXPECT_EQ(exchange.heard("holder"), Time{});
   EXPECT_TRUE(ask("holder", Turn::Any));
@@ -108,7 +103,6 @@ TEST_F(ExchangeTest, TheHolderIsHeardWhenItsRequestArrivesAndNotWhenItIsAnswered
   EXPECT_EQ(exchange.heard("other"), Time{});
 }
 
-// No tick for so long: then what the holder sent may wait where nobody has looked yet.
 TEST_F(ExchangeTest, TheHolderCountsAsHeardWhenTheCoreStoodStill) {
   EXPECT_EQ(exchange.heard("holder"), std::chrono::steady_clock::time_point{});
   EXPECT_TRUE(ask("holder", Turn::Any));
@@ -116,7 +110,7 @@ TEST_F(ExchangeTest, TheHolderCountsAsHeardWhenTheCoreStoodStill) {
   exchange.publish({}, nullptr, nullptr);
   EXPECT_EQ(exchange.heard("holder"), last);
   std::this_thread::sleep_for(1100ms);
-  exchange.publish({}, nullptr, nullptr);  // whether the tick or the API thread wakes first
+  exchange.publish({}, nullptr, nullptr);
   const auto woken = exchange.heard("holder");
   EXPECT_GT(woken, last + 1s);
   EXPECT_EQ(exchange.heard("holder"), woken);
@@ -131,7 +125,7 @@ TEST(Exchange, AnswersNoRequestBeforeTheFirstTickHasEnded) {
     std::this_thread::sleep_for(20ms);
     EXPECT_TRUE(exchange.receive({.principal = {}, .answer = [](std::uint64_t) {}}));
   }};
-  EXPECT_FALSE(exchange.next({}, 100ms));  // nor one that comes while the API thread waits
+  EXPECT_FALSE(exchange.next({}, 100ms));
   exchange.publish({}, std::make_shared<msg::GetMissionStateReply>(), nullptr);
   for (int count = 0; count < 4; ++count) {
     EXPECT_TRUE(exchange.next({}, 0ms));
@@ -144,7 +138,7 @@ TEST_F(ExchangeTest, AStopGoesFirstAndAStartFromBeforeItNeverHappens) {
   exchange.send(order("start", Start{}));
   exchange.stop(order("stop", Stop{}));
   EXPECT_EQ(work(), Names{"before"});
-  EXPECT_EQ(stops_seen, 0);  // though its turn came after the stop
+  EXPECT_EQ(stops_seen, 0);
   EXPECT_EQ(tick(), (Names{"stop", "edit"}));
   EXPECT_EQ(work(), (Names{"start", "stop", "edit"}));
   EXPECT_TRUE(ask("after", Turn::Any));
@@ -152,6 +146,20 @@ TEST_F(ExchangeTest, AStopGoesFirstAndAStartFromBeforeItNeverHappens) {
   EXPECT_EQ(stops_seen, 1);
   exchange.send(order("start", Start{}, 1));
   EXPECT_EQ(tick(), Names{"start"});
+}
+
+TEST_F(ExchangeTest, ProgramsAreAloneFromTheLastStopOrStandstill) {
+  EXPECT_EQ(exchange.alone_from(), std::chrono::steady_clock::time_point{});
+  const auto before = std::chrono::steady_clock::now();
+  exchange.stop(order("anyone", Stop{}));
+  EXPECT_GE(exchange.alone_from(), before);
+  EXPECT_LE(exchange.alone_from(), std::chrono::steady_clock::now());
+  const auto stopped = exchange.alone_from();
+  exchange.publish({}, std::make_shared<msg::GetMissionStateReply>(), nullptr);
+  EXPECT_EQ(exchange.alone_from(), stopped);
+  std::this_thread::sleep_for(1100ms);
+  exchange.publish({}, nullptr, nullptr);
+  EXPECT_GT(exchange.alone_from(), stopped + 1s);
 }
 
 TEST_F(ExchangeTest, TheClientOfAnOvertakenStartIsToldWhy) {
@@ -168,7 +176,6 @@ TEST_F(ExchangeTest, TheClientOfAnOvertakenStartIsToldWhy) {
   EXPECT_EQ(work(), Names{});
 }
 
-// The order that waited behind the stop is still under way.
 TEST_F(ExchangeTest, AStopThatIsDoneLetsNoCommandGoAhead) {
   exchange.send(order("edit", Edit{}));
   exchange.stop(order("stop", Stop{}));
@@ -190,15 +197,14 @@ TEST_F(ExchangeTest, RefusesARequestTooManyAndStillTakesOtherOperationsAndStops)
   EXPECT_FALSE(ask("edit", Turn::Command, 1));
   EXPECT_TRUE(ask("save", Turn::Command, 2, Exchange::kMaxBytes));
   EXPECT_FALSE(ask("large", Turn::Command, 3, 1));
-  EXPECT_TRUE(ask("control", Turn::First, 4, 1));  // to take control from who sent all these
+  EXPECT_TRUE(ask("control", Turn::First, 4, 1));
   EXPECT_TRUE(ask("read", Turn::Any, 5, 1));
   exchange.stop(order("stop", Stop{}));
   EXPECT_EQ(tick(), Names{"stop"});
   EXPECT_EQ(work().size(), Exchange::kMaxWaiting + 4);
-  EXPECT_TRUE(ask("edit", Turn::Command, 1));  // there is room again
+  EXPECT_TRUE(ask("edit", Turn::Command, 1));
 }
 
-// To drop a query is to send on its link, so it must not happen while the tick could wait for it.
 TEST_F(ExchangeTest, DropsAllThatWaitsOnceClosedAndNotUnderItsLock) {
   std::future<void> look;
   bool unlocked = false;
@@ -227,7 +233,6 @@ TEST_F(ExchangeTest, DropsAllThatWaitsOnceClosedAndNotUnderItsLock) {
   EXPECT_EQ(work(), Names{});
 }
 
-// More stops than can be told of. The last still stops, and the reads get their turn.
 TEST_F(ExchangeTest, AFloodOfStopsAllStopAndHoldUpNoRead) {
   for (std::size_t count = 0; count < Exchange::kMaxReplies + 1; ++count) {
     exchange.stop(order("stop", Stop{}));
@@ -235,13 +240,12 @@ TEST_F(ExchangeTest, AFloodOfStopsAllStopAndHoldUpNoRead) {
   EXPECT_EQ(tick().size(), Exchange::kMaxReplies + 1);
   EXPECT_TRUE(ask("read", Turn::Any));
   const Names done = work();
-  EXPECT_EQ(done.size(), Exchange::kMaxReplies + 1);  // all but one stop, and the read
+  EXPECT_EQ(done.size(), Exchange::kMaxReplies + 1);
   EXPECT_EQ(done.at(1), "read");
   exchange.send(order("start", Start{}));
-  EXPECT_EQ(tick(), Names{});  // the stop nobody was told of counts too
+  EXPECT_EQ(tick(), Names{});
 }
 
-// What its client sent is held until a stop is answered.
 TEST_F(ExchangeTest, StopsForAStopTooLargeToHoldAndLetsGoOfIt) {
   for (const char* name : {"first", "second", "third"}) {
     Order large = order(name, Stop{});
@@ -258,14 +262,14 @@ TEST_F(ExchangeTest, AReplyComesAfterTheSnapshotOfItsTick) {
   while (auto next = exchange.take()) {
     taken.push_back(*std::move(next));
   }
-  EXPECT_EQ(work(), Names{});  // taken, and the tick has not ended
+  EXPECT_EQ(work(), Names{});
   auto snapshot = std::make_shared<msg::GetMissionStateReply>();
   snapshot->mutable_summary()->set_library_id(7);
   exchange.publish(std::move(taken), std::move(snapshot), nullptr);
   EXPECT_EQ(exchange.snapshot()->summary().library_id(), 7);
   EXPECT_TRUE(ask("read", Turn::Any));
   EXPECT_EQ(work(), (Names{"start", "read"}));
-  exchange.publish({}, nullptr, nullptr);  // a tick that changed nothing
+  exchange.publish({}, nullptr, nullptr);
   EXPECT_EQ(exchange.snapshot()->summary().library_id(), 7);
 }
 
@@ -275,7 +279,7 @@ TEST_F(ExchangeTest, WakesTheApiThreadForAllItHasToDoAndForItsEnd) {
     std::jthread api{[this, &woken](const std::stop_token& ended) {
       woken.set_value(exchange.next(ended, 1h).has_value());
     }};
-    std::this_thread::sleep_for(50ms);  // so that it waits
+    std::this_thread::sleep_for(50ms);
     happens();
     std::future<bool> work = woken.get_future();
     return work.wait_for(5s) == std::future_status::ready && work.get();
@@ -285,14 +289,14 @@ TEST_F(ExchangeTest, WakesTheApiThreadForAllItHasToDoAndForItsEnd) {
   EXPECT_TRUE(wakes([this] { tick(); }));
   exchange.send(order("start", Start{}));
   exchange.stop(order("stop", Stop{}));
-  EXPECT_TRUE(exchange.take());                                   // the stop, and then
-  EXPECT_TRUE(wakes([this] { EXPECT_FALSE(exchange.take()); }));  // the start that it overtook
+  EXPECT_TRUE(exchange.take());
+  EXPECT_TRUE(wakes([this] { EXPECT_FALSE(exchange.take()); }));
 
   std::promise<void> over;
   std::jthread idle{[this, &over](const std::stop_token& ended) {
     EXPECT_FALSE(exchange.next(ended, 1h));
     EXPECT_TRUE(ask("read", Turn::Any));
-    EXPECT_FALSE(exchange.next(ended, 1h));  // not even what there is
+    EXPECT_FALSE(exchange.next(ended, 1h));
     over.set_value();
   }};
   idle.request_stop();

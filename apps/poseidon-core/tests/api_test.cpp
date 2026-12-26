@@ -992,6 +992,35 @@ TEST_F(LeaseTest, TheHolderComesBackIfNobodyTookOver) {
   EXPECT_EQ(hand(kOther, kOther), msg::RESULT_CODE_PERMISSION_DENIED);
 }
 
+struct RightsTest : AuthorityTest {
+  RightsTest() : AuthorityTest{"agent.yaml"} {}
+};
+TEST_F(RightsTest, ActsAloneOnlyOnceNobodyIsInControlAndAStopHoldsItOff) {
+  EXPECT_EQ(now().lease(), msg::LEASE_UNHELD);
+  EXPECT_NE(denied("agent"), "");
+  EXPECT_EQ(hand(kClient, kClient), msg::RESULT_CODE_OK);
+  EXPECT_EQ(handoff().lease(), msg::LEASE_HELD);
+  EXPECT_NE(denied("agent"), "");
+  EXPECT_EQ(handoff().lease(), msg::LEASE_LAPSED);
+  EXPECT_NE(denied("agent"), "");
+  std::this_thread::sleep_for(1500ms);
+  EXPECT_EQ(denied("agent"), "");
+  EXPECT_EQ(now().state(), msg::MISSION_STATE_RUNNING);
+  EXPECT_EQ(now().holder(), kClient);
+
+  client = "stranger";
+  ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_NE(denied("agent"), "");
+  core.freeze();
+  std::this_thread::sleep_for(4200ms);
+  kill(core.pid, SIGCONT);
+  EXPECT_NE(denied("agent"), "");
+  std::this_thread::sleep_for(4200ms);
+  EXPECT_EQ(denied("agent"), "");
+  EXPECT_EQ(hand(kClient, kClient), msg::RESULT_CODE_OK);
+  EXPECT_NE(denied("agent"), "");
+}
+
 TEST_F(ApiTest, StopsAtOnceBehindAQueueOfLiveEditsAndWithoutAHeader) {
   const std::uint32_t route = library_id("route");
   EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
@@ -2014,6 +2043,11 @@ TEST_F(SaveTest, DropsTheEditsOfTheRevisionItSavesUnlessTheyFly) {
   const std::string file = get(route.hash()).file();
   const msg::EditOp slower = set("3", speed(0.5));
   EXPECT_EQ(edit(route.library_id(), {slower}, 1).revision(), 2);
+  client = "saver";
+  EXPECT_EQ(save(file).header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
+  EXPECT_EQ(save(file + "\n# another\n").header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
+  client = kClient;
+  EXPECT_EQ(revisions("route").at(0).revision(), 2);
   EXPECT_EQ(save(file).tree().revision(), 1);
   EXPECT_EQ(start(route.library_id()).revision(), 1);
   EXPECT_EQ(edit(route.library_id(), {slower}, 1).revision(), 3);
