@@ -27,7 +27,7 @@ import { Shape } from "./shape";
 import "./tree.css";
 import { bareName, kindWord, type Manifests, portsText, statusWord, type Types } from "./value";
 
-type Statuses = ReadonlyMap<string, NodeStatus>;
+export type Statuses = ReadonlyMap<string, NodeStatus>;
 export type Card = Node<{ name: string; kind: string; ports: string }, "card">;
 type Tree = { root: NodeDefinition; manifests: Manifests; types: Types; statuses: Statuses };
 type Marked = { marked: NodeDefinition[]; words: string };
