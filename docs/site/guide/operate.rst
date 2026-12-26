@@ -40,7 +40,7 @@ Ctrl and the wheel. A click on a behavior under "Running now" goes there, and th
 on a node to see its ports.
 
 "Build a mission" on that page makes a new one: drag nodes into a tree, and write their ports as in a mission file.
-The robot says after each change whether it can fly it. It cannot save it yet.
+The robot says after each change whether it can fly it. Undo takes back the last change. It cannot save it yet.
 
 Only who holds control of a Core saves, starts and changes missions, so take it:
 
