@@ -13,7 +13,6 @@ import {
   type Where,
 } from "./draft";
 import { CheckTreeReplySchema, CheckTreeRequestSchema, ResultCode } from "./generated/poseidon/triton/v1/triton_pb";
-import { fromFile } from "./mission-file";
 import { ask, reason, Refused } from "./triton";
 import { whileSame } from "./trouble";
 import type { Manifests } from "./value";
@@ -23,14 +22,6 @@ const draftsKept = 100;
 
 export type Around = { keys: ReadonlySet<string>; control: string; mission: string; stops: number; isStopping: boolean };
 export type Piece = { type: string } | { id: number };
-
-export function readable(name: string, file: string) {
-  try {
-    return fromFile(file);
-  } catch (error) {
-    throw new Error(`${name} cannot be shown here, and stays as it is: ${reason(error)}`);
-  }
-}
 
 export const nodeOf = (refusal: string) => refusal.match(/^node (\d+)/)?.[1];
 

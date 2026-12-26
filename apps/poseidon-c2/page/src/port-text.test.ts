@@ -72,3 +72,32 @@ test.each([
 ])("%s is not sent: %s", (text, why) => {
   expect(() => kindOf(text)).toThrow(why);
 });
+
+test("a list of structs keeps every digit, and comes back as it was", () => {
+  const list = { kind: TypeKind.LIST, element: { kind: TypeKind.OPTIONAL, element: point } };
+  const places = create(TypeRefSchema, { kind: TypeKind.OPTIONAL, element: list });
+  const text = "[{x: 50.123456789012, y: 1.0, depth: ~}, ~]";
+  const back = toBinding("to", text, places, types);
+  expect(portText(back, places, types)).toBe(text);
+});
+
+test("an id is written as a text", () => {
+  const kind: Kind = { case: "idValue", value: new Uint8Array(16) };
+  const id = create(PortBindingSchema, { to: { case: "literal", value: { kind } } });
+  expect(portText(id, undefined, types)).toBe('"00000000-0000-0000-0000-000000000000"');
+});
+
+test.each([
+  ["+5", 5n],
+  [".5", 0.5],
+  ["9223372036854775807", 9223372036854775807n],
+  ["99999999999999999999", 1e20],
+  ["Null", undefined],
+])("%s is read as the Core reads it", (text, value) => {
+  const { to } = toBinding("to", `[${text}]`, undefined, types);
+  expect(to.case === "literal" && to.value.kind.case === "listValue" && to.value.kind.value.items[0]!.kind.value).toBe(value);
+});
+
+test("a struct whose type is unknown is not sent", () => {
+  expect(() => toBinding("to", "{ x: 1 }", undefined, types)).toThrow("cannot be read by this page");
+});

@@ -73,7 +73,8 @@ function readScalar(yaml: Scalar): Sent["kind"] {
   const text = source.startsWith("$") ? source.slice(1) : source;
   if (isPlain(yaml)) {
     if (text === "true" || text === "false") return { case: "boolValue", value: text === "true" };
-    if (/^[-+]?\d+$/.test(text)) return { case: "intValue", value: BigInt(text.replace("+", "")) };
+    const whole = /^[-+]?\d+$/.test(text) ? BigInt(text) : undefined;
+    if (whole !== undefined && whole === BigInt.asIntN(64, whole)) return { case: "intValue", value: whole };
     if (/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(text)) return { case: "floatValue", value: Number(text) };
     if (/^[-+]?\.inf$/i.test(text)) return { case: "floatValue", value: text.startsWith("-") ? -Infinity : Infinity };
     if (/^\.nan$/i.test(text)) return { case: "floatValue", value: NaN };

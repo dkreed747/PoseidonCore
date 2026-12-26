@@ -1,5 +1,5 @@
 import { type Draft, newDraft } from "./draft";
-import { Editor, readable, refusalsIn } from "./editor";
+import { Editor, refusalsIn } from "./editor";
 import {
   GetSavedTreeReplySchema,
   GetSavedTreeRequestSchema,
@@ -14,6 +14,7 @@ import {
   StartMissionReplySchema,
   StartMissionRequestSchema,
 } from "./generated/poseidon/triton/v1/triton_pb";
+import { openFile } from "./mission-file";
 import { ask, inTurn, newId, readWaitsSeconds, reason, Refused, send } from "./triton";
 import { shortKey } from "./value";
 
@@ -74,7 +75,7 @@ export class Builder extends Editor {
     this.during("open", () => [this.library], async () => {
       const shown = this.library;
       const { file } = await ask(this.robot, GetSavedTreeRequestSchema, GetSavedTreeReplySchema, { hash });
-      const opened = readable(name, file);
+      const opened = openFile(name, file);
       const trees = await this.readLibrary();
       const from = trees.find((tree) => tree.name === name && tree.hash.join() === hash.join());
       if (!from) throw new Error(`${name} was deleted on the robot`);
