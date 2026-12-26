@@ -7,9 +7,10 @@ import { NodeKind, type NodeManifest, PortDirection, type PortSpec, TypeKind } f
 import { Icon, iconOf } from "./icons";
 import { offers } from "./offers";
 import type { Robot } from "./robot";
+import { Library, treeWords } from "./library";
 import { useSetting } from "./setting";
 import { type Card, CardView, treeDirection, TreeView } from "./tree";
-import { kindWord, toText, type Types, typeText } from "./value";
+import { bareName, kindWord, shortKey, shortType, toText, type Types, typeText } from "./value";
 
 const pieceFormat = "application/x-poseidon-node";
 const kinds = [NodeKind.COMPOSITE, NodeKind.DECORATOR, NodeKind.CONDITION, NodeKind.ACTION, NodeKind.SUBTREE];
@@ -119,7 +120,9 @@ type PortProps = { spec: PortSpec; text: string; set: (text: string) => void; ro
 
 function PortField({ spec, text, set, robot: { types, readings, builder } }: PortProps) {
   const isOutput = spec.direction === PortDirection.OUTPUT;
-  const { ownKeys } = builder;
+  const { ownKeys, draft } = builder;
+  const key = text.trim().slice(1);
+  const isNew = isOutput && ownKeys.has(key) && !draft.declared.has(key);
   const list = `offers-${spec.name}`;
   return (
     <label>
@@ -133,11 +136,11 @@ function PortField({ spec, text, set, robot: { types, readings, builder } }: Por
         onBlur={builder.leaveField}
       />
       <datalist id={list}>
-        {offers(spec, types, readings.map((reading) => reading.spec), ownKeys).map((offer) => (
+        {offers(spec, types, readings.map((reading) => reading.spec), new Map([...draft.ownPorts, ...ownKeys])).map((offer) => (
           <option key={offer} value={offer} />
         ))}
       </datalist>
-      {isOutput && ownKeys.has(text.trim().slice(1)) && <em>{text.trim()} is a new key of this mission.</em>}
+      {isNew && <em>{text.trim()} is a new key of this mission.</em>}
       <small>{spec.description}</small>
     </label>
   );
@@ -147,11 +150,13 @@ function ChosenNode({ robot }: { robot: Robot }) {
   const { builder } = robot;
   const node = find(builder.draft.root, builder.chosen);
   if (!node) return <p>Choose a node to see its ports.</p>;
-  const manifest = builder.manifests.get(node.type);
+  const manifest = builder.manifests.get(bareName(node.type));
+  const listed = new Set(manifest?.ports.map(({ name }) => name));
+  const unlisted = Object.keys(node.ports).filter((name) => !listed.has(name));
   return (
     <div key={node.id} className="ports">
       <h4>
-        {node.type} <small>{node.id}</small>
+        {shortType(node.type)} <small>{node.id}</small>
       </h4>
       <p>{manifest?.description}</p>
       <button onClick={() => builder.remove(node.id)}>
@@ -166,7 +171,45 @@ function ChosenNode({ robot }: { robot: Robot }) {
           robot={robot}
         />
       ))}
+      {unlisted.map((name) => (
+        <label key={name}>
+          <b>{name}</b> <small>
+            {manifest ? `not a port of the ${bareName(node.type)} that the robot has now` : `the robot has no ${bareName(node.type)}`}
+          </small>
+          <input
+            value={node.ports[name]}
+            spellCheck={false}
+            onChange={({ target }) => builder.setPort(node.id, name, target.value)}
+            onBlur={builder.leaveField}
+          />
+        </label>
+      ))}
     </div>
+  );
+}
+
+function standing({ comesFrom, isChanged, isSaved }: Builder) {
+  if (!comesFrom) return "";
+  const which = `${shortKey(comesFrom)}${treeWords(comesFrom)}`;
+  if (isSaved) return `This is ${which}, as it is saved.`;
+  const what = isChanged ? `Not saved. This comes from ${which}.` : `This is ${which}. Save it to start it.`;
+  return comesFrom.revision > 1 ? `${what} The edits that the robot has of it are not in this draft.` : what;
+}
+
+function OpenedNotice({ builder }: { builder: Builder }) {
+  const { hasReplaced, draft } = builder;
+  const { kept, declared } = draft;
+  const alsoIn = [kept, ...[...declared].map(([key, type]) => `$${key}: ${type}`)].filter(Boolean);
+  return (
+    <>
+      {hasReplaced && <p>Undo brings back the draft that was here.</p>}
+      {alsoIn.length > 0 && (
+        <details open>
+          <summary>Also in the file, and saved as it is</summary>
+          <pre>{alsoIn.join("\n")}</pre>
+        </details>
+      )}
+    </>
   );
 }
 
@@ -178,7 +221,7 @@ function verdict({ draft, refusals, isChecked, checkTrouble }: Builder) {
 
 export function BuilderView({ robot }: { robot: Robot }) {
   const { builder, types, trouble } = robot;
-  const { draft, refusals, manifests, chosen, saved, isSaved, busyWith } = builder;
+  const { draft, refusals, manifests, chosen, isSaved, busyWith } = builder;
   const edges = edgeWords[useSetting(treeDirection)];
   const root = useMemo(() => draft.root && toDefinition(draft.root), [draft.root]);
   const wrong = useMemo(() => builder.wrongNodes, [refusals]);
@@ -191,6 +234,17 @@ export function BuilderView({ robot }: { robot: Robot }) {
           Mission{" "}
           <input value={draft.name} maxLength={64} spellCheck={false} onChange={({ target }) => builder.rename(target.value)} onBlur={builder.leaveField} />
         </label>
+        <button disabled={!!busyWith || !root} onClick={builder.startOver}>
+          New
+        </button>
+        <button
+          aria-expanded={!!builder.library}
+          id="open-saved"
+          disabled={robot.silent || !manifests.size}
+          onClick={() => (builder.library ? builder.closeLibrary() : void builder.browse())}
+        >
+          {busyWith === "list" || busyWith === "open" ? "Opening" : "Open"}
+        </button>
         <button disabled={!builder.canUndo} onClick={builder.undo}>
           Undo
         </button>
@@ -204,13 +258,20 @@ export function BuilderView({ robot }: { robot: Robot }) {
       </header>
       <p role="status">
         {!robot.isMine && "To save and start, take control first. "}
-        {saved && `Saved as ${saved.tree.name}${isSaved ? "." : ", without what you changed since."}`}
+        {standing(builder)}
       </p>
       {builder.trouble && (
-        <p className="alarm" role="alert">
-          {builder.trouble}
-        </p>
+        <div role="alert">
+          <p className="alarm">{builder.trouble}</p>
+          {builder.canSaveAllTheSame && (
+            <button disabled={cannot} onClick={() => void builder.saveAllTheSame()}>
+              Save all the same
+            </button>
+          )}
+        </div>
       )}
+      {builder.library && <Library builder={builder} trees={builder.library} />}
+      <OpenedNotice builder={builder} />
       <div className="bench">
         <Palette builder={builder} />
         <div className="tree">

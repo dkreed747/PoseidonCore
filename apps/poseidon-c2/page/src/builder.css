@@ -11,6 +11,58 @@
 .builder > p {
   padding: 0 20px 10px;
 }
+.builder > :is(details, div:not(.bench)) {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 0 20px 10px;
+}
+.builder pre {
+  max-height: 30vh;
+  margin: 8px 0 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-size: 12px;
+}
+.library {
+  display: grid;
+  gap: 2px;
+  max-height: 40vh;
+  margin: 0 20px 10px;
+  padding: 6px;
+  overflow: auto;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+.library button {
+  width: 100%;
+  background: none;
+  border: 0;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.library button:not(:disabled):hover {
+  background: var(--blue-wash);
+}
+.library input {
+  width: 100%;
+}
+.library > p {
+  padding: 8px 14px;
+}
+.library small,
+.library summary {
+  color: var(--soft);
+  font-weight: 450;
+}
+.library summary {
+  padding: 4px 14px;
+}
+.library details button {
+  padding-inline-start: 28px;
+}
 .builder > p:empty {
   display: none;
 }
