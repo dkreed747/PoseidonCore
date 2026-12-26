@@ -21,13 +21,14 @@ export type Draft = {
   kept: string;
   ownPorts: ReadonlyMap<string, string>;
   declared: ReadonlyMap<string, string>;
+  undeclared: ReadonlySet<string>;
   from?: SavedTree;
   newestThen?: SavedTree;
 };
 export type Where = "before" | "inside" | "after";
 type Place = { at: number; where: Where };
 
-export const emptyDraft: Draft = { name: "mission", lastId: 0, kept: "", ownPorts: new Map(), declared: new Map() };
+export const emptyDraft: Draft = { name: "mission", lastId: 0, kept: "", ownPorts: new Map(), declared: new Map(), undeclared: new Set() };
 
 export function find(node: DraftNode | undefined, id: number): DraftNode | undefined {
   if (!node || node.id === id) return node;
@@ -110,7 +111,7 @@ export const setPort = (draft: Draft, id: number, port: string, text: string): D
 export const toDefinition = ({ id, type, children }: DraftNode): NodeDefinition =>
   create(NodeDefinitionSchema, { path: String(id), type, children: children.map(toDefinition) });
 
-const allNodes = (node: DraftNode): DraftNode[] => [node, ...node.children.flatMap(allNodes)];
+export const allNodes = (node: DraftNode): DraftNode[] => [node, ...node.children.flatMap(allNodes)];
 
 function isClosed(text: string) {
   const bare = text.replace(/"(\\.|[^"\\])*"|'[^']*'/g, "");
@@ -129,13 +130,16 @@ export const brokenPorts = ({ root }: Draft) =>
       .map(([port]) => `node ${id} (${type}): port '${port}' has a bracket or a quote without its other half`),
   );
 
-export function ownKeys({ root, declared, ownPorts }: Draft, manifests: Manifests, vehicleKeys: ReadonlySet<string>) {
+export const keyIn = (text = "") => text.trim().match(/^\$([^$\s]\S*)$/)?.[1];
+
+export function ownKeys(draft: Draft, manifests: Manifests, vehicleKeys: ReadonlySet<string>) {
+  const { root, declared, undeclared, ownPorts } = draft;
   const own = new Map(declared);
   for (const { type, ports } of root ? allNodes(root) : []) {
     for (const { name, direction, type: portType } of manifests.get(bareName(type))?.ports ?? []) {
-      const key = ports[name]?.trim().match(/^\$([^$\s]\S*)$/)?.[1];
+      const key = keyIn(ports[name]);
       if (!key || direction !== PortDirection.OUTPUT) continue;
-      if (![vehicleKeys, own, ownPorts].some((known) => known.has(key))) own.set(key, typeText(portType));
+      if (![vehicleKeys, own, ownPorts, undeclared].some((known) => known.has(key))) own.set(key, typeText(portType));
     }
   }
   return own;

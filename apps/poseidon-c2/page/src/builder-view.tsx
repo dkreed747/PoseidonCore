@@ -188,7 +188,7 @@ function ChosenNode({ robot }: { robot: Robot }) {
   );
 }
 
-function OpenedNotice({ builder: { draft, hasReplaced } }: { builder: Builder }) {
+function OpenedNotice({ builder: { draft, hasReplaced, savedFrom } }: { builder: Builder }) {
   const { from, kept, declared } = draft;
   const alsoIn = [kept, ...[...declared].map(([key, type]) => `$${key}: ${type}`)].filter(Boolean);
   return (
@@ -197,12 +197,12 @@ function OpenedNotice({ builder: { draft, hasReplaced } }: { builder: Builder })
         <p>
           Opened from {shortKey(from)}
           {treeWords(from)}.{" "}
-          {from.revision !== 1 && "The edits that the robot has of it are not in this draft, which is the file as it was saved. "}
-          {hasReplaced && "Undo brings back the draft that was here."}
+          {from.revision !== 1 && !savedFrom && "The edits that the robot has of it are not in this draft, which is the file as it was saved."}
         </p>
       )}
+      {hasReplaced && <p>Undo brings back the draft that was here.</p>}
       {alsoIn.length > 0 && (
-        <details>
+        <details open>
           <summary>Also in the file, and saved as it is</summary>
           <pre>{alsoIn.join("\n")}</pre>
         </details>
@@ -232,6 +232,9 @@ export function BuilderView({ robot }: { robot: Robot }) {
           Mission{" "}
           <input value={draft.name} maxLength={64} spellCheck={false} onChange={({ target }) => builder.rename(target.value)} onBlur={builder.leaveField} />
         </label>
+        <button disabled={!!busyWith || !root} onClick={builder.startOver}>
+          New
+        </button>
         <button
           aria-expanded={!!builder.library}
           disabled={!!busyWith || robot.silent || !manifests.size}

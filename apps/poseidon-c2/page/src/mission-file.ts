@@ -1,5 +1,5 @@
 import { isMap, isScalar, isSeq, type Pair, parseDocument, type Scalar } from "yaml";
-import type { Draft, DraftNode } from "./draft";
+import { allNodes, type Draft, type DraftNode, keyIn } from "./draft";
 
 const keptAsTheyAre = ["role", "fallback", "interface"];
 
@@ -29,6 +29,7 @@ export function fromFile(file: string): Draft {
     lastId = Math.max(lastId, id);
     const ports = parts.has("ports") ? entries(parts.get("ports"), `ports of node ${id}`, "any") : [];
     const children: unknown = parts.get("children");
+    if (parts.has("children") && !isSeq(children)) throw new Error(`children of node ${id} is no list`);
     return {
       id,
       type: textOf(parts.get("type")),
@@ -44,6 +45,20 @@ export function fromFile(file: string): Draft {
   if (textOf(parts.get("poseidon")) !== "1") throw new Error("the file is not of format 1");
   const sides = parts.has("interface") ? entries(parts.get("interface"), "the interface", ["inputs", "outputs"]) : [];
   const root = toNode(parts.get("root"));
+  const ownPorts = new Map(
+    sides.flatMap(({ value }) =>
+      entries(value, "the interface", "any").map(({ name, value: port }) => {
+        const type = isMap(port) ? port.get("type", true) : port;
+        return [name, textOf(type)] as const;
+      }),
+    ),
+  );
+  const declared = new Map(
+    parts.has("blackboard")
+      ? entries(parts.get("blackboard"), "the blackboard", "any").map(({ name, value }) => [name, textOf(value)])
+      : [],
+  );
+  const named = allNodes(root).flatMap(({ ports }) => Object.values(ports).flatMap((text) => keyIn(text) ?? []));
   return {
     name: textOf(parts.get("tree")),
     lastId,
@@ -52,18 +67,8 @@ export function fromFile(file: string): Draft {
       .filter(({ name }) => keptAsTheyAre.includes(name))
       .map(({ key, value }) => file.slice(key.range![0], value.range![1]).trimEnd())
       .join("\n"),
-    ownPorts: new Map(
-      sides.flatMap(({ value }) =>
-        entries(value, "the interface", "any").map(({ name, value: port }) => {
-          const type = isMap(port) ? port.get("type", true) : port;
-          return [name, textOf(type)] as const;
-        }),
-      ),
-    ),
-    declared: new Map(
-      parts.has("blackboard")
-        ? entries(parts.get("blackboard"), "the blackboard", "any").map(({ name, value }) => [name, textOf(value)])
-        : [],
-    ),
+    ownPorts,
+    declared,
+    undeclared: new Set(named.filter((key) => !declared.has(key) && !ownPorts.has(key))),
   };
 }

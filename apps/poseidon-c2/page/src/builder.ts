@@ -29,6 +29,8 @@ export type Piece = { type: string } | { id: number };
 const newestOf = (trees: SavedTree[], name: string) => trees.find((tree) => tree.newest && tree.name === name);
 const isSame = (one?: SavedTree, other?: SavedTree) =>
   one?.hash.join() === other?.hash.join() && one?.revision === other?.revision;
+const isKept = (newest?: SavedTree, known?: SavedTree) =>
+  isSame(newest, known) || (newest?.revision === 1 && newest.hash.join() === known?.hash.join());
 
 function readable(name: string, file: string) {
   try {
@@ -90,7 +92,7 @@ export class Builder {
 
   get hasReplaced() {
     const before = this.past.at(-1);
-    return !!before?.root && before.from !== this.draft.from;
+    return !!before?.root && (before.from !== this.draft.from || this.draft === emptyDraft);
   }
 
   get canSaveAllTheSame() {
@@ -134,6 +136,8 @@ export class Builder {
     if (find(this.draft.root, id)) this.focus = { id };
     this.drawn();
   };
+
+  readonly startOver = () => this.change(emptyDraft);
 
   readonly rename = (name: string) => this.change({ ...this.draft, name }, "name");
 
@@ -179,7 +183,7 @@ export class Builder {
       const trees = await this.readLibrary();
       const from = trees.find((tree) => tree.name === name && tree.hash.join() === hash.join());
       if (!from) throw new Error(`${name} was deleted on the robot`);
-      const newestThen = newestOf(trees, name);
+      const newestThen = newestOf(this.library ?? trees, name);
       if (!isSame(newestThen, this.known.get(name))) this.known.delete(name);
       this.library = undefined;
       const draft = { ...opened, from, newestThen };
@@ -198,7 +202,7 @@ export class Builder {
     const file = toFile(draft, this.manifests, this.around().keys);
     return this.during("save", () => [this.draft, this.around().control], async () => {
       const newest = newestOf(await this.readLibrary(), draft.name);
-      if (!isSame(newest, this.newestKnown(draft))) {
+      if (!isKept(newest, this.newestKnown(draft))) {
         this.unknown = { newest };
         throw new Error(`Not saved yet. ${this.whyNotYet(draft, newest)}`);
       }
@@ -207,6 +211,10 @@ export class Builder {
         this.saved = tree && { draft, tree };
         this.known.set(draft.name, tree);
         this.saveWasLost = false;
+        if (tree && tree.revision > 1) {
+          this.saved = undefined;
+          throw new Error(`${tree.name} is saved, but the robot keeps the edits of it that fly now, and a start would fly them. Stop it and save again to start this draft`);
+        }
       } catch (error) {
         const code = error instanceof Refused ? error.code : undefined;
         this.saveWasLost ||= code === undefined || code === ResultCode.NOT_WRITABLE;

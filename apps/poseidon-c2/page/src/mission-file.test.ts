@@ -99,7 +99,14 @@ test.each([
   ["a side of the interface", saved.replace("outputs:", "both:"), "the interface has 'both'"],
   ["another format", saved.replace("poseidon: 1", "poseidon: 2"), "the file is not of format 1"],
   ["a node without an id", saved.replace("      id: 7\n", ""), "a node of the file has no id"],
+  ["children that are no list", saved.replace(/children:[^]*/, "children: 5\n"), "children of node 40 is no list"],
   ["what is no YAML", saved.replace("90.0}", "90.0"), ""],
 ])("%s that the page cannot keep is refused", (_, file, words) => {
   expect(() => fromFile(file)).toThrow(words);
+});
+
+test("a key that the file writes and does not declare is the vehicle's, also once the vehicle has it no more", () => {
+  const draft = fromFile(saved.replace("found: $spots", "found: $winch.speed"));
+  expect(ownKeys(draft, manifests, new Set()).has("winch.speed")).toBe(false);
+  expect(ownKeys(setPort(draft, 7, "found", "$mine"), manifests, new Set()).get("mine")).toBe("float");
 });

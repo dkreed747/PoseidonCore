@@ -456,3 +456,45 @@ test("a name typed while a save is under way changes nothing about what is saved
   expect(await saving).toBe(true);
   expect(savedFiles()).toEqual([expect.stringContaining('tree: "patrol"')]);
 });
+
+test("a mission that flies with edits is saved, and does not start until they are gone", async () => {
+  await openPatrol(savedTree("patrol", 7, { revision: 2 }));
+  answers["library/save"] = reply(SaveTreeReplySchema, { tree: savedTree("patrol", 7, { revision: 2 }) });
+  expect(await builder.save()).toBe(false);
+  expect(builder.trouble).toContain("patrol is saved, but the robot keeps the edits of it that fly now");
+  expect(builder.canSaveAllTheSame).toBe(false);
+  expect(await builder.start()).toBe(false);
+  answers["library/save"] = reply(SaveTreeReplySchema, { tree: savedTree("patrol", 7) });
+  expect(await builder.save()).toBe(true);
+  expect(builder.isSaved).toBe(true);
+});
+
+test("what another client saved while the list was open is asked about", async () => {
+  const seen = savedTree("patrol", 7);
+  library = [seen];
+  await builder.browse();
+  library = [savedTree("patrol", 8), savedTree("patrol", 7, { newest: false })];
+  await builder.open(seen);
+  expect(builder.isSaved).toBe(false);
+  expect(await builder.save()).toBe(false);
+  expect(builder.trouble).toContain("another patrol@080808");
+});
+
+test("edits that are gone since are nothing to ask about", async () => {
+  await openPatrol(savedTree("patrol", 7, { revision: 3 }));
+  library = [savedTree("patrol", 7)];
+  expect(await builder.save()).toBe(true);
+});
+
+test("a new mission has nothing of the one before, which is one undo away", async () => {
+  await openPatrol();
+  const { draft } = builder;
+  builder.startOver();
+  expect(builder.hasReplaced).toBe(true);
+  builder.place({ type: "Fly" });
+  await builder.save();
+  expect(savedFiles()[0]).not.toContain("fallback");
+  builder.undo();
+  builder.undo();
+  expect(builder.draft).toBe(draft);
+});
