@@ -147,15 +147,16 @@
   cursor: grab;
   pointer-events: all;
 }
-.edit-card.wrong .card {
-  border: 2px dashed var(--red);
+.edit-card.wrong .outline {
+  stroke: var(--red);
+  stroke-dasharray: 6 5;
 }
 .edit-card.chosen .card {
   outline: 2px solid var(--blue);
   outline-offset: 2px;
 }
 .edit-card.inside .card {
-  background: var(--rule);
+  --status: var(--blue);
 }
 .edit-card.before {
   box-shadow: 0 -5px var(--blue);
@@ -163,6 +164,13 @@
 .edit-card.after {
   box-shadow: 0 5px var(--blue);
 }
+.vertical .edit-card.before {
+  box-shadow: -5px 0 var(--blue);
+}
+.vertical .edit-card.after {
+  box-shadow: 5px 0 var(--blue);
+}
+
 @container (max-width: 800px) {
   .bench {
     display: block;

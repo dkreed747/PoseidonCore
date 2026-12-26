@@ -101,7 +101,7 @@ export const Ticks = memo(({ record, index, goTo, manifests, types }: Shown) => 
             words={wordsFor(moment, running, index === last)}
           />
           <p className="legend">
-            A filled node was running after this tick. A pale one was not reached in it, so its result is older.
+            A yellow node was running after this tick. A pale one was not reached in it, so its result is older.
           </p>
         </div>
         <Happened moment={moment} isFirst={index === 0} />
