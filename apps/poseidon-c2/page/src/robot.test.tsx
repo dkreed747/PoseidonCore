@@ -20,6 +20,9 @@ import {
   ReadKeysReplySchema,
   type RecordedChangeSchema,
   ResultCode,
+  SaveTreeReplySchema,
+  SetControlReplySchema,
+  SetControlRequestSchema,
   StopMissionReplySchema,
   StopMissionRequestSchema,
   type Summary,
@@ -29,6 +32,7 @@ import {
 import { Drawn } from "./drawn";
 import { headline, Panel } from "./panel";
 import { Robot } from "./robot";
+import { me } from "./triton";
 
 let answers: Record<string, () => Response | Promise<Response>>;
 let asked: { operation: string; body: Uint8Array }[];
@@ -104,7 +108,10 @@ beforeEach(async () => {
   hearSummary();
   await robot.look();
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  me.name = "";
+  vi.useRealTimers();
+});
 
 test("a robot shows its name, mission, role and values", () => {
   expect(shown()).toContain("auv1 patrol running nobody holds control, its role is scout");
@@ -603,6 +610,91 @@ test("what cannot be drawn is replaced by a notice", () => {
   expect(boundary.render()).toBe("the values");
   boundary.state = Drawn.getDerivedStateFromError(new Error("bad value"));
   expect(renderToStaticMarkup(boundary.render())).toContain("Stop still works");
+});
+
+test("a person takes control by name, and a refusal says why while the same one holds it", async () => {
+  hearSummary({ holder: "lead" });
+  answers["authority/control"] = reply(SetControlReplySchema, {
+    header: { code: ResultCode.PERMISSION_DENIED, message: "lead holds it" },
+  });
+  await robot.takeControl("station-1");
+  expect(shown()).toContain("Take control lead holds it");
+  expect(me.name).toBe("");
+  hearSummary();
+  expect(shown()).not.toContain("lead holds it");
+  answers["authority/control"] = reply(SetControlReplySchema, { holder: "station-1" });
+  await robot.takeControl("station-1");
+  hearSummary({ holder: "station-1" });
+  expect(shown()).toContain("control is with station-1");
+  await robot.giveUpControl();
+  const asks = asked
+    .filter(({ operation }) => operation === "authority/control")
+    .map(({ body }) => fromBinary(SetControlRequestSchema, body));
+  expect(asks.map(({ header, holder }) => [header?.principal, holder])).toEqual([
+    ["station-1", "station-1"],
+    ["station-1", "station-1"],
+    ["station-1", ""],
+  ]);
+});
+
+test("a mission is saved and started only on a robot that is heard, by who holds control", async () => {
+  const enabled = () =>
+    [...renderToStaticMarkup(<Panel robot={robot} connected />).matchAll(/<button([^>]*)>(Save|Start on auv1)</g)]
+      .filter(([, attributes]) => !attributes!.includes("disabled"))
+      .map(([, , words]) => words);
+  answers["catalog/nodes"] = reply(ListNodesReplySchema, { nodes: [{ type: "Fly", kind: NodeKind.ACTION }] });
+  answers["library/save"] = reply(SaveTreeReplySchema, { tree: { libraryId: 4, name: "mission" } });
+  me.name = "station-1";
+  await robot.build();
+  hearSummary({ holder: "station-1" });
+  expect(enabled()).toEqual([]);
+  robot.builder.place({ type: "Fly" });
+  expect(enabled()).toEqual(["Save"]);
+  await robot.builder.save();
+  expect(enabled()).toEqual(["Start on auv1"]);
+  let answer = (_: Response) => {};
+  answers["execution/stop"] = () => new Promise((resolve) => (answer = resolve));
+  const stopping = robot.stop();
+  expect(enabled()).toEqual([]);
+  await robot.startBuilt();
+  expect(asked.map(({ operation }) => operation)).not.toContain("execution/start");
+  answer(reply(StopMissionReplySchema, {})());
+  await stopping;
+  expect(enabled()).toEqual(["Start on auv1"]);
+  hearSummary({ holder: "lead" });
+  expect(enabled()).toEqual([]);
+  hearSummary({ holder: "station-1" });
+  vi.advanceTimersByTime(4000);
+  expect(enabled()).toEqual([]);
+  hearSummary({ holder: "station-1", boot: 8 });
+  expect(enabled()).toEqual(["Save"]);
+});
+
+test("with a robot that does not answer, two connections stay free for a stop", async () => {
+  await robot.build();
+  robot.builder.place({ type: "Fly" });
+  asked = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push({ operation: url.split("/v1/")[1]!, body: new Uint8Array() });
+    return new Promise(() => {});
+  });
+  for (let press = 0; press < 5; press++) {
+    void robot.takeControl("station-1");
+    void robot.builder.save();
+    void robot.look();
+  }
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(asked).toHaveLength(2);
+  void robot.stop();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(asked.at(-1)?.operation).toBe("execution/stop");
+});
+
+test("a second press of control does nothing while the first is on its way", async () => {
+  answers["authority/control"] = reply(SetControlReplySchema, { holder: "station-1" });
+  const first = robot.takeControl("station-1");
+  await Promise.all([first, robot.takeControl("station-1")]);
+  expect(asked.filter(({ operation }) => operation === "authority/control")).toHaveLength(1);
 });
 
 test("the builder takes the place of what is live, and Stop stays", async () => {

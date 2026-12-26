@@ -1,4 +1,5 @@
 import { BuilderView } from "./builder-view";
+import { ControlForm } from "./control-form";
 import { Drawn } from "./drawn";
 import { Lease, MissionState } from "./generated/poseidon/triton/v1/triton_pb";
 import { KeyTable } from "./key-table";
@@ -149,6 +150,7 @@ export function Panel({ robot, connected }: { robot: Robot; connected: boolean }
         {robot.stopping && <StopNotice robot={robot} />}
       </header>
       <Drawn>
+        {robot.summary && <ControlForm robot={robot} />}
         <Notices robot={robot} />
         {robot.isBuilding ? (
           <BuilderView robot={robot} />

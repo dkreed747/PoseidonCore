@@ -17,6 +17,8 @@ import {
   ReadKeysReplySchema,
   ReadKeysRequestSchema,
   ResultCode,
+  SetControlReplySchema,
+  SetControlRequestSchema,
   StopMissionReplySchema,
   StopMissionRequestSchema,
   type Summary,
@@ -26,8 +28,10 @@ import { Boot } from "./boot";
 import { Builder } from "./builder";
 import type { Live } from "./live";
 import { LookBack } from "./record";
+import { remember } from "./setting";
 import { Track } from "./track";
-import { type Heard, newId, read, reason, Refused, send } from "./triton";
+import { ask, type Heard, me, newId, reason, Refused, send } from "./triton";
+import { whileSame } from "./trouble";
 import { placeKeyIn, toPlace, type Types } from "./value";
 
 type Reading = { spec: KeySpec; value?: Value; writtenAt?: number };
@@ -55,6 +59,7 @@ export class Robot {
   stopping: "" | "sent" | "unconfirmed" | "confirmed" = "";
   confirmedAt?: Date;
   stopTrouble = "";
+  isChangingControl = false;
 
   readonly builder: Builder;
 
@@ -62,7 +67,9 @@ export class Robot {
   private placeKey?: KeySpec;
   private knownBoot?: number;
   private builderKnows?: Boot;
+  private controlSaid = () => "";
   private looking = false;
+  private stops = 0;
   private openStop?: Uint8Array;
   private lastHeardMs = performance.now();
 
@@ -70,7 +77,7 @@ export class Robot {
     readonly id: string,
     private readonly changed: () => void,
   ) {
-    this.builder = new Builder(id, () => new Set(this.keys.map(({ name }) => name)), changed);
+    this.builder = new Builder(id, () => this.around, changed);
   }
 
   get summary() {
@@ -91,6 +98,29 @@ export class Robot {
 
   get stopIsOpen() {
     return this.stopping === "sent" || this.stopping === "unconfirmed";
+  }
+
+  get controlTrouble() {
+    return this.controlSaid();
+  }
+
+  private get control() {
+    return `${this.boot.number} ${this.summary?.holder} ${this.summary?.lease}`;
+  }
+
+  private get around() {
+    const { state, libraryId, fallbackActive } = this.summary ?? {};
+    return {
+      keys: new Set(this.keys.map(({ name }) => name)),
+      control: this.control,
+      mission: `${this.boot.number} ${state} ${libraryId} ${fallbackActive}`,
+      stops: this.stops,
+      isStopping: this.stopping === "sent",
+    };
+  }
+
+  get isMine() {
+    return !!me.name && this.summary?.holder === me.name;
   }
 
   get needsAttention() {
@@ -140,6 +170,7 @@ export class Robot {
   }
 
   async stop() {
+    this.stops++;
     if (this.openStop) return;
     const requestId = newId();
     this.openStop = requestId;
@@ -186,6 +217,35 @@ export class Robot {
     return this.look();
   };
 
+  readonly startBuilt = async () => {
+    if (await this.builder.start()) this.backToNow();
+  };
+
+  async takeControl(name: string) {
+    if (!(await this.giveControlTo(name, name))) return;
+    me.name = name;
+    remember("name", name);
+    this.changed();
+  }
+
+  readonly giveUpControl = () => this.giveControlTo("", me.name);
+
+  private async giveControlTo(holder: string, principal: string) {
+    if (this.isChangingControl) return false;
+    this.isChangingControl = true;
+    this.changed();
+    const about = () => [this.control];
+    const before = about();
+    const trouble = await ask(this.id, SetControlRequestSchema, SetControlReplySchema, { holder }, principal).then(
+      () => "",
+      reason,
+    );
+    this.isChangingControl = false;
+    this.controlSaid = whileSame(trouble, about, before);
+    this.changed();
+    return !trouble;
+  }
+
   private endStop(stopping: "" | "unconfirmed" | "confirmed") {
     this.stopping = stopping;
     this.openStop = undefined;
@@ -194,7 +254,10 @@ export class Robot {
 
   private enter(number: number) {
     if (number === this.boot.number) return;
-    if (this.boot.number !== undefined) this.restartedAt = new Date();
+    if (this.boot.number !== undefined) {
+      this.restartedAt = new Date();
+      this.builder.restarted();
+    }
     this.boot = new Boot(number);
     this.track.cut();
   }
@@ -218,11 +281,11 @@ export class Robot {
   }
 
   private async meet(boot: Boot) {
-    const { participantName } = await read(this.id, GetIdentityRequestSchema, GetIdentityReplySchema);
+    const { participantName } = await ask(this.id, GetIdentityRequestSchema, GetIdentityReplySchema);
     this.name = participantName.length > nameLength ? `${participantName.slice(0, nameLength)}…` : participantName;
-    const { types } = await read(this.id, ListTypesRequestSchema, ListTypesReplySchema);
+    const { types } = await ask(this.id, ListTypesRequestSchema, ListTypesReplySchema);
     this.types = new Map(types.map((type) => [type.name, type]));
-    this.keys = (await read(this.id, ListKeysRequestSchema, ListKeysReplySchema)).keys;
+    this.keys = (await ask(this.id, ListKeysRequestSchema, ListKeysReplySchema)).keys;
     this.placeKey = placeKeyIn(this.keys, this.types);
     this.knownBoot = boot.number;
   }
@@ -234,12 +297,12 @@ export class Robot {
   }
 
   private async readNodes() {
-    const { nodes } = await read(this.id, ListNodesRequestSchema, ListNodesReplySchema);
+    const { nodes } = await ask(this.id, ListNodesRequestSchema, ListNodesReplySchema);
     return new Map(nodes.map((node) => [node.type, node]));
   }
 
   private async askMission(boot: Boot, libraryId: number, state: MissionState) {
-    const reply = await read(this.id, GetMissionStateRequestSchema, GetMissionStateReplySchema);
+    const reply = await ask(this.id, GetMissionStateRequestSchema, GetMissionStateReplySchema);
     boot.mission = { libraryId, state, role: reply.role, restartNote: reply.restartNote };
     boot.live.catchUp(reply);
   }
@@ -257,7 +320,7 @@ export class Robot {
 
   private async readTree(which: { libraryId: number } | { fallback: true }) {
     try {
-      return (await read(this.id, GetTreeRequestSchema, GetTreeReplySchema, which)).tree;
+      return (await ask(this.id, GetTreeRequestSchema, GetTreeReplySchema, which)).tree;
     } catch (error) {
       if (error instanceof Refused && error.code === ResultCode.NOT_FOUND) return undefined;
       throw error;
@@ -265,7 +328,7 @@ export class Robot {
   }
 
   private async readValues() {
-    const { values, boot } = await read(this.id, ReadKeysRequestSchema, ReadKeysReplySchema).catch((error) => {
+    const { values, boot } = await ask(this.id, ReadKeysRequestSchema, ReadKeysReplySchema).catch((error) => {
       this.track.cut();
       throw error;
     });
