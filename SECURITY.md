@@ -1,6 +1,6 @@
 # Security
 
-Poseidon Core is a pre-release prototype. Only `main` gets fixes.
+Fixes go to `main` and to the next release. An older release gets none, so update to the newest one.
 
 ## Report a vulnerability
 
