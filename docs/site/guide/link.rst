@@ -114,7 +114,8 @@ through robot 3`` names a robot whose best way is through another. ``robot 3 has
 Core did. The last values it sent before stay, with their age, until new ones come.
 
 This page's modem reaches only its own process, so with it a Core hears nobody. With yours, more lines
-may come. Each begins with the name of the link, and the last four come once:
+may come. Each begins with the name of the link. The last four come once,
+and the one that names a version once for each version:
 
 .. list-table::
    :header-rows: 1

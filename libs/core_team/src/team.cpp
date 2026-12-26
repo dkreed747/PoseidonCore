@@ -1,6 +1,7 @@
 #include "poseidon/core/team/team.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -121,7 +122,7 @@ class Team::Edge final : public Mesh {
     const std::uint8_t version = team::claimed_version(bytes);
     if (!frame && version != 0 && version != team::kVersion) {
       say_once(
-          said_version_,
+          said_version_.at(version),
           std::format("got {} bytes that are noise, or a frame of version {} from a robot with "
                       "another release of Poseidon: this one has version {}, and all robots "
                       "of a team need the same",
@@ -201,7 +202,7 @@ class Team::Edge final : public Mesh {
   mutable std::mutex mutex_;
   std::uint8_t count_ = 0;
   bool said_noise_ = false;
-  bool said_version_ = false;
+  std::array<bool, 64> said_version_{};
   bool said_echo_ = false;
   bool said_flood_ = false;
   Capacity can_{};

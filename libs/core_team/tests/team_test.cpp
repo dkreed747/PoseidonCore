@@ -165,22 +165,26 @@ TEST_F(TeamTest, SaysOnceWhatItCannotUse) {
                                       "link rf: got 9 bytes that are no frame of this version"}));
 }
 
-TEST_F(TeamTest, NamesTheVersionOfAFrameThatAnotherReleaseSent) {
+TEST_F(TeamTest, NamesEachOtherVersionOnceAlsoAfterNoise) {
   const auto one = make({{"rf", kWire}});
   const auto two = make({{"rf", kWire}}, 2);
+  constexpr std::byte kSecondLink{0x40};
   auto newer = wires[1]->mesh->next_frame();
-  newer.at(0) = std::byte{team::kVersion + 1};
+  newer.at(0) = std::byte{team::kVersion + 1} | kSecondLink;
+  const std::vector<std::byte> noise(newer.size(), std::byte{37});
   wires[0]->mesh->hear(std::vector<std::byte>(9));
-  wires[0]->mesh->hear(newer);
-  wires[0]->mesh->hear(newer);
+  for (const auto& bytes : {noise, newer, noise, newer}) {
+    wires[0]->mesh->hear(bytes);
+  }
   EXPECT_TRUE(one->heard("rf").empty());
-  EXPECT_EQ(log,
-            (std::vector<std::string>{
-                "link rf: got 9 bytes that are no frame of this version",
-                std::format("link rf: got {} bytes that are noise, or a frame of version {} from a "
-                            "robot with another release of Poseidon: this one has version {}, and "
-                            "all robots of a team need the same",
-                            newer.size(), team::kVersion + 1, team::kVersion)}));
+  const auto line = [&](int version) {
+    return std::format(
+        "link rf: got {} bytes that are noise, or a frame of version {} from a robot with another "
+        "release of Poseidon: this one has version {}, and all robots of a team need the same",
+        newer.size(), version, team::kVersion);
+  };
+  EXPECT_EQ(log, (std::vector<std::string>{"link rf: got 9 bytes that are no frame of this version",
+                                           line(37), line(team::kVersion + 1)}));
 }
 
 TEST_F(TeamTest, ARobotThatWasLostComesBackWithItsLossAndASilentLinkIsNoticed) {
