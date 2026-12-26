@@ -104,7 +104,7 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | How the live tree shows a result that may be old | As the last result, in its color, and one line of text says that it may be old (ADR 0022, row 2r) | The Core also says which nodes each tick visited, which costs a slow link more |
 | How exact the coast on the map is (ADR 0022, row 2o) | Rough, 1:10 million, with a line under the map that says so. A better one is #568 | Wait with the map until there is a detailed coast |
 | How long a track the map shows | All of it since the page was opened, coarser with time | The last half hour, or a setting |
-| What the page does when somebody else edits the mission that you are editing (ADR 0022, row 2an) | It keeps your changes, does not send them, and says what is new on the robot | Put both together where they touch different nodes |
+| What the page does when somebody else edits the mission that you are editing (ADR 0022, row 2an) | It keeps your changes, does not send them, and says what is new on the robot. The way on is to drop yours, which cannot be undone there (#659) | Put both together where they touch different nodes |
 | When a robot counts as silent | After 3 s, in which it misses three summaries | Longer, for a poor link |
 
 ## Vehicles and behaviors

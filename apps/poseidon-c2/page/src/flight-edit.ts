@@ -2,6 +2,7 @@ import { changesBetween, carryOver, lastIdIn, toDraftNode, toOps } from "./chang
 import { type Draft, type DraftNode, find, renew } from "./draft";
 import { type Around, Editor } from "./editor";
 import {
+  type EditOp,
   type EditTreeReply,
   EditTreeReplySchema,
   EditTreeRequestSchema,
@@ -20,8 +21,8 @@ const sendForMs = 30_000;
 const againAfterMs = 1000;
 
 export type Flight = Around & { isFlying: boolean; tree?: TreeDefinition; types: Types; running: number };
-type Base = { tree: TreeDefinition; root: DraftNode; lastId: number };
-type Sent = { base: Base; draft: Draft; requestId: Uint8Array; revision?: number; live?: boolean; at?: Date };
+type Base = { tree: TreeDefinition; root: DraftNode; lastId: number; left?: TreeDefinition };
+type Sent = { base: Base; draft: Draft; ops: EditOp[]; requestId: Uint8Array; revision?: number; live?: boolean; at?: Date };
 
 const shape = (node?: DraftNode): string => (node ? `${node.id}(${node.children.map(shape).join()})` : "");
 const isEqual = (one: DraftNode, other: DraftNode) => JSON.stringify(one) === JSON.stringify(other);
@@ -38,21 +39,26 @@ export class FlightEdit extends Editor<Flight> {
   }
 
   get changesOfOthers() {
-    return this.standing === "changed" ? changesBetween(this.base!.root, this.rootOf(this.around().tree!)) : [];
+    return this.standing === "changed" && !this.mayBeOurs ? changesBetween(this.base!.root, this.rootOf(this.around().tree!)) : [];
   }
 
   get standing(): "none" | "ended" | "reading" | "other" | "changed" | "flies" {
-    const { base, sent } = this;
+    const { base } = this;
     const { isFlying, tree } = this.around();
     if (!base) return "none";
     if (!isFlying) return "ended";
-    if (!tree || (sent?.revision && sent.base === base && sent.live && tree === base.tree)) return "reading";
+    if (!tree || tree === base.left) return "reading";
     if (tree === base.tree || this.busyWith) return "flies";
     return isSame(tree, base.tree) ? "changed" : "other";
   }
 
   get isUnconfirmed() {
     return this.isLost && this.busyWith !== "send";
+  }
+
+  get mayBeOurs() {
+    const { base, sent, standing } = this;
+    return this.isLost && sent!.base === base && standing === "changed" && this.around().tree!.revision > base!.tree.revision;
   }
 
   get canDrop() {
@@ -62,8 +68,8 @@ export class FlightEdit extends Editor<Flight> {
   get canSend() {
     const { isStopping } = this.around();
     const isAnswered = this.isChecked || !!this.checkTrouble;
-    const isReady = this.standing === "flies" && isAnswered && !this.busyWith && !isStopping;
-    return isReady && !this.refusals.length && this.changes.length > 0;
+    if (this.busyWith || isStopping) return false;
+    return this.mayBeOurs || (this.standing === "flies" && isAnswered && !this.refusals.length && this.changes.length > 0);
   }
 
   override get ownKeys() {
@@ -72,6 +78,7 @@ export class FlightEdit extends Editor<Flight> {
 
   readonly open = () =>
     this.during("open", () => [this.base], async () => {
+      const { draft } = this;
       const { tree } = this.around();
       if (!tree) throw new Error("No mission flies now");
       const { trees } = await ask(this.robot, ListSavedTreesRequestSchema, ListSavedTreesReplySchema);
@@ -79,10 +86,11 @@ export class FlightEdit extends Editor<Flight> {
       if (!saved) throw new Error(`The robot does not list ${tree.name}, which flies`);
       const { file } = await ask(this.robot, GetSavedTreeRequestSchema, GetSavedTreeReplySchema, { hash: saved.hash });
       const opened = openFile(tree.name, file);
+      if (this.draft !== draft) return;
       const root = this.rootOf(tree);
       const lastId = Math.max(opened.lastId, lastIdIn(root));
       this.base = { tree, root, lastId };
-      this.sent = undefined;
+      if (this.isLost) this.sent = undefined;
       this.past = [];
       if (!find(root, this.chosen)) this.focus = { id: this.around().running };
       this.show({ ...opened, root, lastId });
@@ -94,24 +102,24 @@ export class FlightEdit extends Editor<Flight> {
   };
 
   readonly send = async () => {
-    const { base, draft } = this;
+    const { base, draft, mayBeOurs } = this;
     if (!base || !this.canSend) return false;
     return this.during("send", () => [this.draft, this.base, this.around().control], async () => {
-      const ops = toOps(this.changes, { manifests: this.manifests, types: this.around().types });
-      const isAgain = this.isSentAs(base, draft);
-      const sent = isAgain ? this.sent! : { base, draft, requestId: newId() };
-      const { libraryId, revision } = base.tree;
-      const reply = await this.sendUntilAnswered(sent, { libraryId, baseRevision: revision, ops });
-      this.sent = { ...sent, revision: reply.revision, live: reply.live, at: new Date() };
+      const isAgain = mayBeOurs || (this.isLost && this.sent!.base === base && this.sent!.draft === draft);
+      const catalog = { manifests: this.manifests, types: this.around().types };
+      const sent = isAgain ? this.sent! : { base, draft, ops: toOps(this.changes, catalog), requestId: newId() };
+      const { revision, live } = await this.sendUntilAnswered(sent, mayBeOurs);
+      this.sent = { ...sent, revision, live, at: new Date() };
+      this.base = { ...base, tree: { ...base.tree, revision }, root: sent.draft.root!, left: base.tree };
     }).finally(() => this.follow());
   };
 
   follow() {
-    const { base, sent, changes } = this;
+    const { base, changes } = this;
     const { tree } = this.around();
-    if (!tree || tree === base?.tree || this.busyWith) return;
+    if (!tree || tree === base?.tree || tree === base?.left || this.busyWith) return;
     if (!base) return void this.open();
-    if (sent?.base === base && isSame(tree, base.tree) && tree.revision === sent.revision && this.carry(sent, tree)) return;
+    if (base.left && isSame(tree, base.tree) && tree.revision === base.tree.revision && this.carry(base, tree)) return;
     if (tree.name === base.tree.name && isEqual(base.root, this.rootOf(tree))) this.base = { ...base, tree };
     else if (!changes.length) void this.open();
   }
@@ -135,13 +143,9 @@ export class FlightEdit extends Editor<Flight> {
     return toDraftNode(root!, { manifests: this.manifests, types: this.around().types });
   }
 
-  private isSentAs(base: Base, draft: Draft) {
-    return this.isLost && this.sent?.base === base && this.sent.draft === draft;
-  }
-
-  private carry({ base, draft }: Sent, tree: TreeDefinition) {
+  private carry(base: Base, tree: TreeDefinition) {
     const root = this.rootOf(tree);
-    const over = carryOver(draft.root!, root, base.lastId);
+    const over = carryOver(base.root, root, base.lastId);
     if (!over) return false;
     this.base = { tree, root, lastId: over.last };
     this.past = this.past.map(over.carry);
@@ -150,11 +154,10 @@ export class FlightEdit extends Editor<Flight> {
     return true;
   }
 
-  private async sendUntilAnswered(
-    sent: Sent,
-    fields: { libraryId: number; baseRevision: number; ops: ReturnType<typeof toOps> },
-  ): Promise<EditTreeReply> {
+  private async sendUntilAnswered(sent: Sent, mayBeOurs: boolean): Promise<EditTreeReply> {
     const { stops } = this.around();
+    const { libraryId, revision } = sent.base.tree;
+    const fields = { libraryId, baseRevision: revision, ops: sent.ops };
     const end = performance.now() + sendForMs;
     let mayFly = this.isLost;
     for (;;) {
@@ -166,9 +169,9 @@ export class FlightEdit extends Editor<Flight> {
         });
       } catch (error) {
         if (error instanceof Refused) {
-          if (!mayFly) this.sent = undefined;
-          if (error.code !== ResultCode.STALE_REVISION) throw error;
-          throw new Error("The robot did not take this: the mission was changed there in the meantime");
+          const isStale = error.code === ResultCode.STALE_REVISION;
+          if (!mayFly || (isStale && mayBeOurs)) this.sent = undefined;
+          throw isStale ? new Error("The mission was changed on the robot in the meantime, so it does not take this edit") : error;
         }
         mayFly ||= this.sent === sent;
         if (this.around().stops !== stops || performance.now() > end) throw error;

@@ -31,11 +31,20 @@ test("a removed node takes what is below it along, and new ones go where they st
   expect(opsTo(after)).toEqual([
     "remove 4",
     "insert Fly under 1 at 0",
-    "insert Retry under 1 at 2",
     "set 2 speed undefined",
     "set 2 level key",
+    "insert Retry under 1 at 2",
   ]);
   expect(opsTo(flies)).toEqual([]);
+});
+
+test("a node with the same number at another place, or of another type, goes and is new", () => {
+  const whatChanges = (after: DraftNode) => changesBetween(flies, after).map(({ what, node: { id } }) => `${what} ${id}`);
+  const [two, three, four] = flies.children as [DraftNode, DraftNode, DraftNode];
+  expect(whatChanges({ ...flies, children: [four, two, three] })).toEqual(["gone 4", "new 4"]);
+  expect(whatChanges({ ...flies, children: [three, four, two] })).toEqual(["gone 2", "new 2"]);
+  expect(whatChanges({ ...flies, children: [two, three, { ...four, children: [] }, node(5, "Fly")] })).toEqual(["gone 5", "new 5"]);
+  expect(whatChanges({ ...flies, children: [two, node(3, "Circle"), four] })).toEqual(["gone 3", "new 3"]);
 });
 
 test("each change says what it does to what runs now", () => {
@@ -54,7 +63,16 @@ test("each change says what it does to what runs now", () => {
     { words: "It runs before Fly 3, which runs now and is stopped for it.", stops: true },
   ]);
   const without = { ...flies, children: flies.children.slice(0, 2) };
-  expect(says(without, { 1: RUNNING, 4: RUNNING, 5: RUNNING })).toEqual([{ words: "It runs now, and is stopped.", stops: true }]);
+  expect(says(without, { 1: RUNNING, 4: RUNNING, 5: RUNNING })).toEqual([
+    { words: "It runs now, and is stopped. The mission goes on without it, and ends if nothing is left to run.", stops: true },
+  ]);
+  const inside = { type: "Parallel", children: [node(2, "Circle")] };
+  const more = { ...inside, children: [node(2, "Circle", [], { laps: "2" }), node(3, "Fly")] };
+  const both = changesBetween({ ...flies, ...inside }, { ...flies, ...more });
+  expect(both.map((change) => effectOf(change, statuses({ 1: RUNNING, 2: RUNNING }), manifests).words)).toEqual([
+    "It runs now. What reads this inside it is stopped and starts again.",
+    "It starts at once, beside the others.",
+  ]);
   const retries = setPort({ ...newDraft(), root: flies }, 4, "times", "2").root!;
   expect(says(retries, { 4: RUNNING })[0]!.stops).toBe(false);
 });
@@ -68,7 +86,7 @@ test("after an edit the draft, and each one before it, has the numbers and the t
   expect(over.carry(draftOf(flies, 5)).root).toEqual(flies);
   const typedOn = setPort(draftOf({ ...sent.root!, children: [...sent.root!.children, node(9, "Fly")] }, 9), 8, "laps", "3");
   const ops = changesBetween(now, over.carry(typedOn).root!).map(({ what, node: { id } }) => `${what} ${id}`);
-  expect(ops).toEqual(["new 10", "set 6"]);
+  expect(ops).toEqual(["set 6", "new 10"]);
   expect(over.carry(typedOn).lastId).toBe(10);
   expect(carryOver(remove(sent, 8).root!, now, 5)).toBeUndefined();
 });

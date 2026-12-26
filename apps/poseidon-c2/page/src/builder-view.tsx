@@ -215,7 +215,7 @@ function OpenedNotice({ builder }: { builder: Builder }) {
   );
 }
 
-export function verdict({ draft, refusals, isChecked, checkTrouble }: Editor) {
+function verdict({ draft, refusals, isChecked, checkTrouble }: Editor) {
   if (!draft.root) return "";
   if (isChecked) return refusals.length ? "The robot cannot fly this yet:" : "The robot can fly this.";
   return checkTrouble ? `The robot did not check this: ${checkTrouble}.` : "Asking the robot.";

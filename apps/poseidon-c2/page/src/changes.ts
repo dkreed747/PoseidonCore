@@ -34,26 +34,37 @@ export const toDraftNode = ({ path, type, ports, children }: NodeDefinition, cat
   children: children.filter((child) => !child.path.includes("/")).map((child) => toDraftNode(child, catalog)),
 });
 
-const byId = (root: DraftNode) => new Map(allNodes(root).map((node) => [node.id, node]));
+type Run = { place: number; node: DraftNode; was: DraftNode; rest?: Run };
+
+function keptIn(before: readonly DraftNode[], after: readonly DraftNode[]) {
+  const places = new Map(before.map(({ id, type }, place) => [`${id} ${type}`, place]));
+  const longest: Run[] = [];
+  for (const node of after) {
+    const place = places.get(`${node.id} ${node.type}`);
+    if (place === undefined) continue;
+    const shorter = longest.findLastIndex((run) => run.place < place);
+    longest[shorter + 1] = { place, node, was: before[place]!, rest: longest[shorter] };
+  }
+  const kept = new Map<DraftNode, DraftNode>();
+  for (let run = longest.at(-1); run; run = run.rest) kept.set(run.node, run.was);
+  return kept;
+}
 
 export function changesBetween(before: DraftNode, after: DraftNode): Change[] {
-  const old = byId(before);
-  const kept = byId(after);
-  const gone = [...old.values()].flatMap((parent) =>
-    kept.has(parent.id) ? parent.children.filter(({ id }) => !kept.has(id)) : [],
-  );
-  const changed = [...kept.values()].flatMap((node): Change[] => {
-    const was = old.get(node.id);
-    if (!was) return [];
-    const ports = [...new Set([...Object.keys(was.ports), ...Object.keys(node.ports)])]
-      .map((port) => ({ port, was: textIn(was, port), now: textIn(node, port) }))
-      .filter((one) => one.was !== one.now);
-    const made = node.children.flatMap((child, place): Change[] =>
-      old.has(child.id) ? [] : [{ what: "new", node: child, parent: node, place }],
-    );
-    return ports.length ? [{ what: "set", node, ports }, ...made] : made;
-  });
-  return [...gone.map((node): Change => ({ what: "gone", node })), ...changed];
+  const kept = keptIn(before.children, after.children);
+  const stay = new Set(kept.values());
+  const gone = before.children.filter((child) => !stay.has(child));
+  const ports = [...new Set([...Object.keys(before.ports), ...Object.keys(after.ports)])]
+    .map((port) => ({ port, was: textIn(before, port), now: textIn(after, port) }))
+    .filter((one) => one.was !== one.now);
+  return [
+    ...gone.map((node): Change => ({ what: "gone", node })),
+    ...(ports.length ? [{ what: "set" as const, node: after, ports }] : []),
+    ...after.children.flatMap((node, place): Change[] => {
+      const was = kept.get(node);
+      return was ? changesBetween(was, node) : [{ what: "new", node, parent: after, place }];
+    }),
+  ];
 }
 
 export function toOps(changes: Change[], catalog: Catalog): EditOp[] {
@@ -90,7 +101,7 @@ export function effectOf(change: Change, statuses: Statuses, manifests: Manifest
   const isRunning = status === NodeStatus.RUNNING;
   const hasEnded = status === NodeStatus.SUCCESS || status === NodeStatus.FAILURE;
   const says = (words: string, stops = false) => ({ words, stops });
-  if (change.what === "gone") return isRunning ? says("It runs now, and is stopped.", true) : says("");
+  if (change.what === "gone") return isRunning ? says("It runs now, and is stopped. The mission goes on without it, and ends if nothing is left to run.", true) : says("");
   if (change.what === "set") {
     if (hasEnded) return says("It has ended, so this counts from its next run.");
     if (!isRunning) return says("");
@@ -119,7 +130,7 @@ export const lastIdIn = (root: DraftNode) => allNodes(root).reduce((last, { id }
 export function carryOver(sent: DraftNode, now: DraftNode, lastId: number) {
   const ids = matchIds(sent, now);
   if (!ids) return undefined;
-  const sentNodes = byId(sent);
+  const sentNodes = new Map(allNodes(sent).map((node) => [node.id, node]));
   const last = Math.max(lastId, lastIdIn(now));
   const newId = (id: number) => ids.get(id)?.id ?? (id > lastId ? id + last - lastId : id);
   const carry = (node: DraftNode): DraftNode => {

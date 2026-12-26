@@ -14,7 +14,7 @@ function changeWords(change: Change) {
   const { node } = change;
   const below = allNodes(node).length - 1;
   const withBelow = below ? `, with ${count(below, "node")} below it` : "";
-  if (change.what === "gone") return `${nodeWords(node)} goes${withBelow}.`;
+  if (change.what === "gone") return `${nodeWords(node)} is taken away${withBelow}.`;
   if (change.what === "new") {
     const before = change.parent.children[change.place - 1];
     const where = before ? `after ${nodeWords(before)}` : "first";
@@ -40,22 +40,25 @@ function Changes({ edit, changes, statuses }: { edit: FlightEdit; changes: Chang
   );
 }
 
-function standingWords({ base, standing, changes, busyWith, isUnconfirmed }: FlightEdit) {
+function standingWords({ base, standing, changes, busyWith, isUnconfirmed }: FlightEdit, isSilent: boolean) {
   if (standing === "none" || standing === "reading") return "Reading what flies now.";
   if (standing !== "flies") return changes.length ? "Your changes:" : "";
   const { name, revision } = base!.tree;
-  if (!changes.length) return `This is ${name} as it flies now, revision ${revision}.`;
-  if (busyWith === "send" || isUnconfirmed) return `The robot flew ${name} at revision ${revision} when it last answered, without these changes:`;
+  const flew = `The robot flew ${name} at revision ${revision} when it last answered`;
+  if (!changes.length) return isSilent ? `${flew}.` : `This is ${name} as it flies now, revision ${revision}.`;
+  if (isSilent || busyWith === "send" || isUnconfirmed) return `${flew}, without these changes:`;
   return `The robot flies ${name} at revision ${revision}, without these changes until you send them:`;
 }
 
-function sentWords({ base, sent, isUnconfirmed }: FlightEdit) {
-  if (isUnconfirmed) return "The last edit is not confirmed, so the robot may fly it. If it is sent again it still counts once.";
-  if (!sent?.revision) return "";
-  if (!sent.live && sent.base === base) return `${sent.base.tree.name} had ended before the edit came. The robot keeps the edit, and the next start flies it.`;
-  return base?.tree.revision === sent.revision ? `The robot took your edit at ${clock(sent.at!)}.` : "";
+function sentWords({ base, sent, standing, isUnconfirmed }: FlightEdit) {
+  if (isUnconfirmed) return `The last edit is not confirmed, so the robot may fly it.${standing === "flies" ? " If it is sent again it still counts once." : ""}`;
+  if (!sent?.revision || base?.tree.libraryId !== sent.base.tree.libraryId) return "";
+  if (!sent.live && base.left) return `${base.tree.name} had ended before the edit came. The robot keeps the edit, and the next start flies it.`;
+  const since = standing === "ended" ? " The mission has ended since, and the next start flies the edit." : "";
+  return `The robot took your edit at ${clock(sent.at!)}.${since}`;
 }
 
+const askWords = "The mission was changed on the robot, maybe by your last edit. Send asks the robot again, and it cannot count twice.";
 const troubleWords = {
   ended: "The mission does not fly any more, so nothing can be sent to it.",
   other: "Another mission, or another revision of it, flies now, so these changes cannot be sent. Drop them to edit what flies now.",
@@ -67,8 +70,8 @@ function Overtaken({ edit }: { edit: FlightEdit }) {
   if (standing !== "ended" && standing !== "other" && standing !== "changed") return null;
   return (
     <div role="alert">
-      <p className="alarm">{troubleWords[standing]}</p>
-      {standing === "changed" && (
+      <p className="alarm">{edit.mayBeOurs ? askWords : troubleWords[standing]}</p>
+      {changesOfOthers.length > 0 && (
         <ul className="changes">
           {changesOfOthers.map((change) => (
             <li key={`${change.what} ${change.node.id}`}>{changeWords(change)}</li>
@@ -92,7 +95,7 @@ export function FlightEditView({ robot }: { robot: Robot }) {
     () => new Map(standing === "flies" && !robot.silent ? [...statuses].filter(([path]) => known.has(path)) : []),
     [statuses, known, standing, robot.silent],
   );
-  const isAlarm = edit.isUnconfirmed || (sent?.live === false && sent.base === base);
+  const isAlarm = edit.isUnconfirmed || (sent?.live === false && !!base?.left);
   return (
     <section className="builder">
       <header>
@@ -104,7 +107,7 @@ export function FlightEditView({ robot }: { robot: Robot }) {
           Drop the changes
         </button>
         <button className="send" disabled={!edit.canSend || robot.silent || !robot.isMine} onClick={() => void edit.send()}>
-          {busyWith === "send" ? "Sending" : changes.length ? `Send ${count(changes.length, "change")}` : "Send"}
+          {busyWith === "send" ? "Sending" : edit.mayBeOurs ? "Send again" : changes.length ? `Send ${count(changes.length, "change")}` : "Send"}
         </button>
         <button onClick={robot.backToNow}>Back to now</button>
       </header>
@@ -119,7 +122,7 @@ export function FlightEditView({ robot }: { robot: Robot }) {
       <Overtaken edit={edit} />
       <p>
         {!robot.isMine && "To send, take control first. "}
-        {standingWords(edit)}
+        {standingWords(edit, robot.silent)}
       </p>
       {changes.length > 0 && <Changes edit={edit} changes={changes} statuses={shown} />}
       <Bench robot={robot} editor={edit} marks={marks} statuses={shown}>

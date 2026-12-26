@@ -115,7 +115,7 @@ test("the changes go out as one edit of the revision that they were made to, and
   expect(sent()).toEqual([]);
   await edit.send();
   expect(sent()).toMatchObject([{ libraryId: 3, baseRevision: 1, header: { principal: "station-1" } }]);
-  expect(sent()[0]!.ops.map(({ op }) => op.case)).toEqual(["insert", "set"]);
+  expect(sent()[0]!.ops.map(({ op }) => op.case)).toEqual(["set", "insert"]);
   expect(edit.standing).toBe("reading");
   expect(edit.canSend).toBe(false);
   nowFlies(flies(2, [["2", 2], ["7", 1], ["3", 1.5]]));
@@ -215,6 +215,7 @@ test("the changes outlive a restart after which the same mission flies on, and a
   expect(edit.canSend).toBe(true);
   await edit.send();
   expect(sent()).toMatchObject([{ libraryId: 9, baseRevision: 2 }]);
+  edit.setPort(2, "speed", "3");
   nowFlies(flies(1, [["2", 1.5], ["3", 1.5]], "home", 4));
   expect(edit.standing).toBe("other");
   expect(edit.canSend).toBe(false);
@@ -231,6 +232,84 @@ test("an edit that came after the end of the mission is not said to fly, and is 
   nowFlies(flies(2, [["2", 2], ["3", 1.5]]));
   expect(edit.standing).toBe("flies");
   expect(edit.changes).toEqual([]);
+});
+
+test("an edit that ends the mission is taken, and only what is typed after it is still a change", async () => {
+  edit.remove(3);
+  await settle();
+  await edit.send();
+  nowFlies(undefined);
+  expect(edit.standing).toBe("ended");
+  expect(edit.changes).toEqual([]);
+  edit.setPort(2, "speed", "2");
+  expect(edit.changes).toMatchObject([{ what: "set", node: { id: 2 } }]);
+  nowFlies(flies(2, [["2", 1.5]]));
+  expect(edit.changes).toMatchObject([{ what: "set", node: { id: 2 } }]);
+});
+
+test("an undo of where a new node went, after a send, is a change to be sent", async () => {
+  edit.place({ type: "Fly" }, 3, "after");
+  edit.place({ id: 4 }, 2, "before");
+  await settle();
+  await edit.send();
+  nowFlies(flies(2, [["4", 1], ["2", 1.5], ["3", 1.5]]));
+  edit.undo();
+  expect(edit.changes.map(({ what, node }) => `${what} ${node.id}`)).toEqual(["gone 4", "new 4"]);
+});
+
+test("what is typed while the page opens the tree again is kept", async () => {
+  const file = answers["library/get"]!;
+  answers["library/get"] = () => new Promise((give) => setTimeout(() => give(file()), 1500));
+  nowFlies(flies(2, [["2", 1.5], ["3", 0.5]]));
+  await settle();
+  edit.setPort(2, "speed", "2");
+  await settle(2000);
+  expect(speeds()).toEqual(["2: 2", "3: 1.5"]);
+  expect(edit.standing).toBe("changed");
+});
+
+test("an edit whose answer was lost is asked for once the mission has moved on, and is not somebody else's", async () => {
+  answers["tree/edit"] = noAnswer;
+  edit.setPort(2, "speed", "2");
+  await settle();
+  const sending = edit.send();
+  await settle(31_000);
+  await sending;
+  edit.setPort(3, "speed", "3");
+  nowFlies(flies(2, [["2", 2], ["3", 1.5]]));
+  expect(edit.changesOfOthers).toEqual([]);
+  answers["tree/edit"] = taken(2);
+  await edit.send();
+  expect(new Set(sent().map(({ header }) => header!.requestId.join())).size).toBe(1);
+  expect(sent().at(-1)!.ops).toHaveLength(1);
+  expect(edit.standing).toBe("flies");
+  expect(edit.changes).toMatchObject([{ what: "set", node: { id: 3 } }]);
+});
+
+test("a lost edit that the robot never took leaves the page with somebody else's", async () => {
+  answers["tree/edit"] = noAnswer;
+  edit.setPort(2, "speed", "2");
+  await settle();
+  const sending = edit.send();
+  await settle(31_000);
+  await sending;
+  nowFlies(flies(2, [["2", 1.5], ["3", 0.5]]));
+  answers["tree/edit"] = refused(ResultCode.STALE_REVISION);
+  await edit.send();
+  expect(edit.isUnconfirmed).toBe(false);
+  expect(edit.canSend).toBe(false);
+  expect(edit.changesOfOthers).toMatchObject([{ what: "set", node: { id: 3 } }]);
+});
+
+test("an edit that was taken is not said to be unsent when somebody else's follows it", async () => {
+  edit.setPort(2, "speed", "2");
+  await settle();
+  await edit.send();
+  nowFlies(flies(3, [["2", 2], ["3", 0.5]]));
+  await settle();
+  expect(edit.changes).toEqual([]);
+  expect(edit.sent?.revision).toBe(2);
+  expect(speeds()).toEqual(["2: 2.0", "3: 0.5"]);
 });
 
 test("nothing is sent after Stop was pressed, also not again", async () => {

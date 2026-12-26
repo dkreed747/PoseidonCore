@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   ChangeEventBatchSchema,
   CheckTreeReplySchema,
+  EditTreeReplySchema,
   GetFailureReplySchema,
   GetIdentityReplySchema,
   GetMissionStateReplySchema,
@@ -771,10 +772,23 @@ test("the edit of a flying mission shows what runs, what would stop, and who may
   me.name = "station-1";
   hearSummary({ latestSequence: 1n, holder: "station-1" });
   expect(canSend()).toBe(true);
+  hearMission(2n, { state: MissionState.RUNNING, libraryId: 1, revision: 2, cause: MissionCause.EDITED });
+  answers["tree/get"] = treeOf("patrol", 1, 2);
+  await robot.look();
+  expect(shown()).toContain("The robot flies patrol at revision 2, without these changes");
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(shown()).toContain("The robot flew patrol at revision 2 when it last answered, without these changes");
+  hearSummary({ latestSequence: 2n, holder: "station-1" });
   robot.backToNow();
   expect(shown()).toContain("Go on with the edit that is not sent");
-  hearSummary({ state: MissionState.FAILED, fallbackActive: true });
-  expect(shown()).not.toContain("Go on with the edit");
+  await robot.edit();
+  answers["tree/edit"] = reply(EditTreeReplySchema, { revision: 3, live: true });
+  await vi.advanceTimersByTimeAsync(400);
+  await robot.flightEdit.send();
+  hearSummary({ state: MissionState.SUCCEEDED });
+  expect(shown()).toMatch(/The robot took your edit at .* The mission has ended since, and the next start flies the edit/);
+  robot.backToNow();
+  expect(shown()).not.toMatch(/Edit the mission that flies|Go on with the edit/);
 });
 
 test("the builder asks again for what was lost, and for the nodes after a restart of the Core", async () => {

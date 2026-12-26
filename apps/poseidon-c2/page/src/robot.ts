@@ -98,7 +98,7 @@ export class Robot {
   }
 
   get missionFlies() {
-    return this.summary?.state === MissionState.RUNNING && !this.summary.fallbackActive;
+    return this.summary?.state === MissionState.RUNNING;
   }
 
   get canEdit() {
