@@ -121,6 +121,7 @@ Bytes encode(const Frame& frame);
 // Nothing for bytes that are no frame of this version, or with a number out of its range. The end
 // of the last item's content is that of the bytes, so a link must drop a frame that was cut.
 std::optional<Frame> decode(std::span<const std::byte> bytes);
+std::uint8_t claimed_version(std::span<const std::byte> bytes);
 
 // The item in parts that each fit in `room` bytes as the last of a frame, or itself if it fits.
 // Throws std::invalid_argument if no part fits, if more than 65535 are needed, and for a part that

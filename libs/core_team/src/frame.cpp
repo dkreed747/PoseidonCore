@@ -137,6 +137,10 @@ Bytes encode(const Frame& frame) {
   return out.take();
 }
 
+std::uint8_t claimed_version(std::span<const std::byte> bytes) {
+  return bytes.empty() ? 0 : std::to_integer<std::uint8_t>(bytes.front()) & kVersionBits;
+}
+
 std::optional<Frame> decode(std::span<const std::byte> bytes) {
   Reader from{bytes};
   std::uint8_t version = 0;
