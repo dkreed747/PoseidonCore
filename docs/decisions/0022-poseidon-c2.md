@@ -85,7 +85,7 @@ Looking back (`record.ts`, `look-back.tsx`):
 | 2w | Where it failed | The node that `MissionError` names, by the same rule: from the root down, always the last child that failed in the last tick. The view goes there. Where no node failed the mission, as past its time limit, the page says why above the tree. Until the record has that error (#565) the page works the node out itself, and cannot tell that a node threw | Every lowest node that failed. Under a `Fallback` that is each of its children, and the view went to the first, where `poseidon state` names the last |
 | 2x | Beside what is live | It takes the place of the live tree, the values and the faults until "Back to now". The mission of now, Stop and the button for the last failure stay above it, as a newer one may have come. A record that cannot be drawn hides nothing else. The page keeps the record while it is looked at, also when the Core that had it is gone | Both trees at once, and one of them old |
 
-Building (`draft.ts`, `mission-file.ts`, `builder.ts`, `builder-view.tsx`, `library.tsx`):
+Building (`draft.ts`, `mission-file.ts`, `editor.ts`, `builder.ts`, `builder-view.tsx`, `library.tsx`):
 
 | # | Question | Decision | Instead of |
 | --- | --- | --- | --- |

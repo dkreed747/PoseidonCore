@@ -1,8 +1,9 @@
 import type { NodeProps } from "@xyflow/react";
-import { createContext, type DragEvent, memo, useContext, useMemo, useState } from "react";
-import { type Builder, nodeOf, type Piece } from "./builder";
+import { createContext, type DragEvent, memo, type ReactNode, useContext, useMemo, useState } from "react";
+import type { Builder } from "./builder";
 import "./builder.css";
 import { type Draft, find, portLines, toDefinition, type Where } from "./draft";
+import { type Editor, nodeOf, type Piece } from "./editor";
 import { NodeKind, type NodeManifest, PortDirection, type PortSpec, TypeKind } from "./generated/poseidon/triton/v1/triton_pb";
 import { Icon, iconOf } from "./icons";
 import { offers } from "./offers";
@@ -34,11 +35,11 @@ export function whereOn({ currentTarget, clientX, clientY }: Pick<DragEvent, "cu
   return part > 0.7 ? "after" : "inside";
 }
 
-type Editing = { builder: Builder; draft: Draft; chosen: number; wrong: ReadonlySet<string> };
+type Editing = { editor: Editor; draft: Draft; chosen: number; wrong: ReadonlySet<string> };
 const EditingContext = createContext<Editing | undefined>(undefined);
 
 const EditCard = memo((props: NodeProps<Card>) => {
-  const { builder, draft, chosen, wrong } = useContext(EditingContext)!;
+  const { editor, draft, chosen, wrong } = useContext(EditingContext)!;
   const [where, setWhere] = useState<Where>();
   const id = Number(props.id);
   const isChosen = chosen === id;
@@ -51,10 +52,10 @@ const EditCard = memo((props: NodeProps<Card>) => {
       tabIndex={0}
       aria-pressed={isChosen}
       draggable
-      onClick={() => builder.choose(id)}
+      onClick={() => editor.choose(id)}
       onKeyDown={({ key }) => {
-        if (key === "Enter" || key === " ") builder.choose(id);
-        if (key === "Delete") builder.remove(id);
+        if (key === "Enter" || key === " ") editor.choose(id);
+        if (key === "Delete") editor.remove(id);
       }}
       onDragStart={drag({ id })}
       onDragOver={(event) => {
@@ -66,7 +67,7 @@ const EditCard = memo((props: NodeProps<Card>) => {
       onDrop={(event) => {
         event.preventDefault();
         setWhere(undefined);
-        if (isPiece(event)) builder.place(dropped(event), id, whereOn(event));
+        if (isPiece(event)) editor.place(dropped(event), id, whereOn(event));
       }}
     >
       <CardView {...props} />
@@ -75,15 +76,15 @@ const EditCard = memo((props: NodeProps<Card>) => {
 });
 const editCards = { card: EditCard };
 
-function Palette({ builder }: { builder: Builder }) {
+function Palette({ editor }: { editor: Editor }) {
   const [wanted, setWanted] = useState("");
-  const nodes = [...builder.manifests.values()].filter(({ type }) => type.toLowerCase().includes(wanted.toLowerCase()));
+  const nodes = [...editor.manifests.values()].filter(({ type }) => type.toLowerCase().includes(wanted.toLowerCase()));
   const group = (kind: NodeKind, ofKind: NodeManifest[]) =>
     ofKind.length > 0 && (
       <section key={kind}>
         <h4>{kindWord(kind)}</h4>
         {ofKind.map(({ type, description }) => (
-          <button key={type} title={description} draggable onDragStart={drag({ type })} onClick={() => builder.place({ type })}>
+          <button key={type} title={description} draggable onDragStart={drag({ type })} onClick={() => editor.place({ type })}>
             <Icon name={iconOf(type, kindWord(kind))} />
             <span>{type}</span>
           </button>
@@ -116,11 +117,11 @@ function shape({ type }: PortSpec, types: Types) {
   return fields.length ? `{ ${fields.map((field) => `${field.name}: ${typeText(field.type)}`).join(", ")} }` : "";
 }
 
-type PortProps = { spec: PortSpec; text: string; set: (text: string) => void; robot: Robot };
+type PortProps = { spec: PortSpec; text: string; set: (text: string) => void; robot: Robot; editor: Editor };
 
-function PortField({ spec, text, set, robot: { types, readings, builder } }: PortProps) {
+function PortField({ spec, text, set, robot: { types, readings }, editor }: PortProps) {
   const isOutput = spec.direction === PortDirection.OUTPUT;
-  const { ownKeys, draft } = builder;
+  const { ownKeys, draft } = editor;
   const key = text.trim().slice(1);
   const isNew = isOutput && ownKeys.has(key) && !draft.declared.has(key);
   const list = `offers-${spec.name}`;
@@ -133,7 +134,7 @@ function PortField({ spec, text, set, robot: { types, readings, builder } }: Por
         spellCheck={false}
         placeholder={leftOut(spec, types) || (isOutput ? "$key to write it to" : "needed")}
         onChange={({ target }) => set(target.value)}
-        onBlur={builder.leaveField}
+        onBlur={editor.leaveField}
       />
       <datalist id={list}>
         {offers(spec, types, readings.map((reading) => reading.spec), new Map([...draft.ownPorts, ...ownKeys])).map((offer) => (
@@ -146,11 +147,10 @@ function PortField({ spec, text, set, robot: { types, readings, builder } }: Por
   );
 }
 
-function ChosenNode({ robot }: { robot: Robot }) {
-  const { builder } = robot;
-  const node = find(builder.draft.root, builder.chosen);
+function ChosenNode({ robot, editor }: { robot: Robot; editor: Editor }) {
+  const node = find(editor.draft.root, editor.chosen);
   if (!node) return <p>Choose a node to see its ports.</p>;
-  const manifest = builder.manifests.get(bareName(node.type));
+  const manifest = editor.manifests.get(bareName(node.type));
   const listed = new Set(manifest?.ports.map(({ name }) => name));
   const unlisted = Object.keys(node.ports).filter((name) => !listed.has(name));
   return (
@@ -159,7 +159,7 @@ function ChosenNode({ robot }: { robot: Robot }) {
         {shortType(node.type)} <small>{node.id}</small>
       </h4>
       <p>{manifest?.description}</p>
-      <button onClick={() => builder.remove(node.id)}>
+      <button onClick={() => editor.remove(node.id)}>
         Take away{node.children.length > 0 && " with everything below"}
       </button>
       {manifest?.ports.map((spec) => (
@@ -167,8 +167,9 @@ function ChosenNode({ robot }: { robot: Robot }) {
           key={spec.name}
           spec={spec}
           text={node.ports[spec.name] ?? ""}
-          set={(text) => builder.setPort(node.id, spec.name, text)}
+          set={(text) => editor.setPort(node.id, spec.name, text)}
           robot={robot}
+          editor={editor}
         />
       ))}
       {unlisted.map((name) => (
@@ -179,8 +180,8 @@ function ChosenNode({ robot }: { robot: Robot }) {
           <input
             value={node.ports[name]}
             spellCheck={false}
-            onChange={({ target }) => builder.setPort(node.id, name, target.value)}
-            onBlur={builder.leaveField}
+            onChange={({ target }) => editor.setPort(node.id, name, target.value)}
+            onBlur={editor.leaveField}
           />
         </label>
       ))}
@@ -213,19 +214,60 @@ function OpenedNotice({ builder }: { builder: Builder }) {
   );
 }
 
-function verdict({ draft, refusals, isChecked, checkTrouble }: Builder) {
+function verdict({ draft, refusals, isChecked, checkTrouble }: Editor) {
   if (!draft.root) return "";
   if (isChecked) return refusals.length ? "The robot cannot fly this yet:" : "The robot can fly this.";
   return checkTrouble ? `The robot did not check this: ${checkTrouble}.` : "Asking the robot.";
 }
 
-export function BuilderView({ robot }: { robot: Robot }) {
-  const { builder, types, trouble } = robot;
-  const { draft, refusals, manifests, chosen, isSaved, busyWith } = builder;
+type BenchProps = { robot: Robot; editor: Editor; children: ReactNode };
+
+function Bench({ robot, editor, children }: BenchProps) {
+  const { draft, refusals, manifests, chosen } = editor;
   const edges = edgeWords[useSetting(treeDirection)];
   const root = useMemo(() => draft.root && toDefinition(draft.root), [draft.root]);
-  const wrong = useMemo(() => builder.wrongNodes, [refusals]);
-  const editing = useMemo(() => ({ builder, draft, chosen, wrong }), [builder, draft, chosen, wrong]);
+  const wrong = useMemo(() => editor.wrongNodes, [refusals]);
+  const editing = useMemo(() => ({ editor, draft, chosen, wrong }), [editor, draft, chosen, wrong]);
+  return (
+    <div className="bench">
+      <Palette editor={editor} />
+      <div className="tree">
+        {root ? (
+          <EditingContext value={editing}>
+            <TreeView
+              root={root}
+              manifests={manifests}
+              types={robot.types}
+              statuses={noStatuses}
+              marked={[]}
+              words={verdict(editor)}
+              cards={editCards}
+              focus={editor.focus}
+            />
+          </EditingContext>
+        ) : (
+          children
+        )}
+        <ul className="refusals">
+          {refusals.map((line, i) => {
+            const id = nodeOf(line);
+            return <li key={i}>{id ? <button onClick={() => editor.choose(Number(id))}>{line}</button> : line}</li>;
+          })}
+        </ul>
+        <p className="legend">
+          Drop a node on another one to put it inside, {edges.before} to put it before, or {edges.after} to put
+          it after. A click adds a node to the chosen one.
+        </p>
+      </div>
+      <ChosenNode robot={robot} editor={editor} />
+    </div>
+  );
+}
+
+export function BuilderView({ robot }: { robot: Robot }) {
+  const { builder, trouble } = robot;
+  const { draft, manifests, isSaved, busyWith } = builder;
+  const { root } = draft;
   const cannot = !!busyWith || robot.silent || !robot.isMine;
   return (
     <section className="builder">
@@ -272,49 +314,20 @@ export function BuilderView({ robot }: { robot: Robot }) {
       )}
       {builder.library && <Library builder={builder} trees={builder.library} />}
       <OpenedNotice builder={builder} />
-      <div className="bench">
-        <Palette builder={builder} />
-        <div className="tree">
-          {root ? (
-            <EditingContext value={editing}>
-              <TreeView
-                root={root}
-                manifests={manifests}
-                types={types}
-                statuses={noStatuses}
-                marked={[]}
-                words={verdict(builder)}
-                cards={editCards}
-                focus={builder.focus}
-              />
-            </EditingContext>
-          ) : (
-            <p
-              className="first"
-              onDragOver={(event) => isPiece(event) && event.preventDefault()}
-              onDrop={(event) => {
-                event.preventDefault();
-                if (isPiece(event)) builder.place(dropped(event));
-              }}
-            >
-              {manifests.size
-                ? "Drag the first node here, or click on it."
-                : `Asking the robot for its nodes${trouble && `: ${trouble}`}.`}
-            </p>
-          )}
-          <ul className="refusals">
-            {refusals.map((line, i) => {
-              const id = nodeOf(line);
-              return <li key={i}>{id ? <button onClick={() => builder.choose(Number(id))}>{line}</button> : line}</li>;
-            })}
-          </ul>
-          <p className="legend">
-            Drop a node on another one to put it inside, {edges.before} to put it before, or {edges.after} to put
-            it after. A click adds a node to the chosen one.
-          </p>
-        </div>
-        <ChosenNode robot={robot} />
-      </div>
+      <Bench robot={robot} editor={builder}>
+        <p
+          className="first"
+          onDragOver={(event) => isPiece(event) && event.preventDefault()}
+          onDrop={(event) => {
+            event.preventDefault();
+            if (isPiece(event)) builder.place(dropped(event));
+          }}
+        >
+          {manifests.size
+            ? "Drag the first node here, or click on it."
+            : `Asking the robot for its nodes${trouble && `: ${trouble}`}.`}
+        </p>
+      </Bench>
     </section>
   );
 }

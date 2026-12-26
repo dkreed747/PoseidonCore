@@ -1,5 +1,6 @@
 import { isMap, isScalar, isSeq, type Pair, parseDocument, type Scalar } from "yaml";
 import { allNodes, type Draft, type DraftNode, keyIn } from "./draft";
+import { reason } from "./triton";
 
 const keptAsTheyAre = ["role", "fallback", "interface"];
 
@@ -72,4 +73,12 @@ export function fromFile(file: string): Draft {
     seen: new Map(),
     undeclared: new Set(named.filter((key) => !declared.has(key) && !ownPorts.has(key))),
   };
+}
+
+export function openFile(name: string, file: string) {
+  try {
+    return fromFile(file);
+  } catch (error) {
+    throw new Error(`${name} cannot be shown here, and stays as it is: ${reason(error)}`);
+  }
 }

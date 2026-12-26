@@ -1,7 +1,6 @@
-import { add, brokenPorts, type Draft, find, move, newDraft, nextId, ownKeys, remove, setPort, toFile, type Where } from "./draft";
+import { type Draft, newDraft } from "./draft";
+import { Editor, refusalsIn } from "./editor";
 import {
-  CheckTreeReplySchema,
-  CheckTreeRequestSchema,
   GetSavedTreeReplySchema,
   GetSavedTreeRequestSchema,
   GetTreeReplySchema,
@@ -15,16 +14,9 @@ import {
   StartMissionReplySchema,
   StartMissionRequestSchema,
 } from "./generated/poseidon/triton/v1/triton_pb";
-import { fromFile } from "./mission-file";
+import { openFile } from "./mission-file";
 import { ask, inTurn, newId, readWaitsSeconds, reason, Refused, send } from "./triton";
-import { whileSame } from "./trouble";
-import { type Manifests, shortKey } from "./value";
-
-const checkAfterMs = 300;
-const draftsKept = 100;
-
-export type Around = { keys: ReadonlySet<string>; control: string; mission: string; stops: number; isStopping: boolean };
-export type Piece = { type: string } | { id: number };
+import { shortKey } from "./value";
 
 const newestOf = (trees: SavedTree[], name: string) => trees.find((tree) => tree.newest && tree.name === name);
 const isSame = (one?: SavedTree, other?: SavedTree) =>
@@ -32,54 +24,12 @@ const isSame = (one?: SavedTree, other?: SavedTree) =>
 const isKept = (newest?: SavedTree, known?: SavedTree) =>
   isSame(newest, known) || (newest?.revision === 1 && newest.hash.join() === known?.hash.join());
 
-function readable(name: string, file: string) {
-  try {
-    return fromFile(file);
-  } catch (error) {
-    throw new Error(`${name} cannot be shown here, and stays as it is: ${reason(error)}`);
-  }
-}
-
-export const nodeOf = (refusal: string) => refusal.match(/^node (\d+)/)?.[1];
-
-function refusalsIn({ message }: Refused, file: string) {
-  const lines = file.split("\n");
-  return message.trimEnd().split("\n").map((line) => {
-    const at = Number(line.match(/(?:^| at )line (\d+)/)?.[1] ?? 0);
-    const id = lines.slice(0, at).flatMap((text) => text.match(/^(?: {2}| *- )id: (\d+)$/)?.[1] ?? []).at(-1);
-    return id ? `node ${id}: ${line}` : line;
-  });
-}
-
-export class Builder {
-  draft = newDraft();
-  manifests: Manifests = new Map();
-  focus = { id: 0 };
-  refusals: string[] = [];
-  isChecked = false;
-  checkTrouble = "";
-  busyWith: "" | "list" | "open" | "save" | "start" = "";
+export class Builder extends Editor {
   base?: { draft: Draft; tree: SavedTree; canStart: boolean };
   library?: SavedTree[];
 
   private unknown?: { newest?: SavedTree };
   private saveWasLost = false;
-
-  private past: Draft[] = [];
-  private typedIn?: string;
-  private isAsking = false;
-  private said = () => "";
-  private check?: ReturnType<typeof setTimeout>;
-
-  constructor(
-    private readonly robot: string,
-    private readonly around: () => Around,
-    private readonly drawn: () => void,
-  ) {}
-
-  get trouble() {
-    return this.said();
-  }
 
   get isSaved() {
     return !!this.base?.canStart && this.base.draft === this.draft;
@@ -103,68 +53,13 @@ export class Builder {
     return !!this.unknown && !!this.trouble;
   }
 
-  get canUndo() {
-    return this.past.length > 0;
-  }
-
-  get chosen() {
-    return this.focus.id;
-  }
-
-  get wrongNodes() {
-    return new Set(this.refusals.flatMap((line) => nodeOf(line) ?? []));
-  }
-
-  get ownKeys() {
-    return ownKeys(this.draft, this.manifests, this.around().keys);
-  }
-
-  learn(manifests: Manifests) {
-    this.manifests = manifests;
-    this.checkSoon();
-  }
-
-  async askAgain() {
-    if (this.checkTrouble) await this.ask();
-  }
-
   restarted() {
     if (this.base) this.base.canStart = false;
   }
 
-  readonly choose = (id: number) => {
-    if (find(this.draft.root, id)) this.focus = { id };
-    this.drawn();
-  };
-
   readonly startOver = () => this.change(newDraft());
 
   readonly rename = (name: string) => this.change({ ...this.draft, name }, "name");
-
-  readonly place = (piece: Piece, at = this.chosen, where: Where = "inside") => {
-    const isNew = "type" in piece;
-    const next = isNew
-      ? add(this.draft, piece.type, { at, where }, this.manifests)
-      : move(this.draft, piece.id, { at, where }, this.manifests);
-    if (next === this.draft) return;
-    this.focus = { id: isNew ? nextId(this.draft) : piece.id };
-    this.change(next);
-  };
-
-  readonly remove = (id: number) => this.change(remove(this.draft, id));
-
-  readonly setPort = (id: number, port: string, text: string) =>
-    this.change(setPort(this.draft, id, port, text), `${id} ${port}`);
-
-  readonly leaveField = () => {
-    this.typedIn = undefined;
-  };
-
-  readonly undo = () => {
-    const before = this.past.pop();
-    this.leaveField();
-    if (before) this.show(before);
-  };
 
   readonly browse = () =>
     this.during("list", () => [], async () => {
@@ -180,7 +75,7 @@ export class Builder {
     this.during("open", () => [this.library], async () => {
       const shown = this.library;
       const { file } = await ask(this.robot, GetSavedTreeRequestSchema, GetSavedTreeReplySchema, { hash });
-      const opened = readable(name, file);
+      const opened = openFile(name, file);
       const trees = await this.readLibrary();
       const from = trees.find((tree) => tree.name === name && tree.hash.join() === hash.join());
       if (!from) throw new Error(`${name} was deleted on the robot`);
@@ -197,8 +92,7 @@ export class Builder {
   };
 
   readonly save = () => {
-    const { draft } = this;
-    const file = toFile(draft, this.manifests, this.around().keys);
+    const { draft, file } = this;
     return this.during("save", () => [this.draft, this.around().control], async () => {
       const newest = newestOf(await this.readLibrary(), draft.name);
       if (!isKept(newest, draft.seen.get(draft.name))) {
@@ -274,68 +168,7 @@ export class Builder {
     }
   }
 
-  private change(next: Draft, field?: string) {
-    if (!field || field !== this.typedIn) this.past = [...this.past, this.draft].slice(-draftsKept);
-    this.typedIn = field;
-    this.show(next);
-  }
-
-  private show(draft: Draft) {
-    this.draft = draft;
-    if (!find(draft.root, this.chosen)) this.focus = { id: 0 };
-    this.checkSoon();
-    this.drawn();
-  }
-
-  private checkSoon() {
-    this.isChecked = false;
-    this.checkTrouble = "";
-    clearTimeout(this.check);
-    if (!this.draft.root) this.refusals = [];
-    else this.check = setTimeout(() => void this.ask(), checkAfterMs);
-  }
-
-  private async ask() {
-    if (this.isAsking) return;
-    this.isAsking = true;
-    const { draft } = this;
-    const file = toFile(draft, this.manifests, this.around().keys);
-    let refusals = brokenPorts(draft);
-    let trouble = "";
-    try {
-      if (!refusals.length) await ask(this.robot, CheckTreeRequestSchema, CheckTreeReplySchema, { file });
-    } catch (error) {
-      if (error instanceof Refused && error.code === ResultCode.VALIDATION_FAILED) refusals = refusalsIn(error, file);
-      else trouble = reason(error);
-    }
-    this.isAsking = false;
-    if (draft !== this.draft) return this.checkSoon();
-    this.checkTrouble = trouble;
-    this.isChecked = !trouble;
-    if (!trouble) this.refusals = refusals;
-    this.drawn();
-  }
-
-  private async during(
-    what: Exclude<Builder["busyWith"], "">,
-    about: () => readonly unknown[],
-    work: () => Promise<unknown>,
-  ) {
-    if (this.busyWith) return false;
-    this.busyWith = what;
-    this.said = () => "";
+  protected override begins() {
     this.unknown = undefined;
-    const before = about();
-    this.drawn();
-    try {
-      await work();
-      return true;
-    } catch (error) {
-      this.said = whileSame(reason(error), about, before);
-      return false;
-    } finally {
-      this.busyWith = "";
-      this.drawn();
-    }
   }
 }

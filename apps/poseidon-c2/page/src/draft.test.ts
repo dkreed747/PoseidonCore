@@ -1,6 +1,6 @@
 import { create } from "@bufbuild/protobuf";
 import { expect, test } from "vitest";
-import { add, brokenPorts, type Draft, type DraftNode, move, newDraft, remove, setPort, toFile } from "./draft";
+import { add, brokenPorts, type Draft, type DraftNode, move, newDraft, ownKeys, remove, setPort, toFile } from "./draft";
 import { NodeKind, NodeManifestSchema, PortDirection, TypeKind } from "./generated/poseidon/triton/v1/triton_pb";
 
 const { COMPOSITE, DECORATOR, ACTION } = NodeKind;
@@ -76,7 +76,7 @@ test("a node is taken away with what is below it, and its number is not given ag
 
 test("the file has each node with its id and its ports as they were typed", () => {
   const typed = setPort(setPort({ ...three, name: "a: b" }, 2, "to", " { x: 5 } "), 3, "speed", " ");
-  expect(toFile(typed, manifests, new Set())).toBe(`poseidon: 1
+  expect(toFile(typed, new Map())).toBe(`poseidon: 1
 tree: "a: b"
 root:
   id: 1
@@ -96,7 +96,7 @@ test("a key that only the mission has is declared with the type of the output th
     ["found", "$spots"],
     ["speed", "$drive.speed"],
   ].reduce((draft, [port, key]) => setPort(draft, 3, port!, key!), setPort(three, 2, "to", "$nav.position"));
-  expect(toFile(typed, manifests, new Set(["drive.speed", "nav.position"]))).toContain(
+  expect(toFile(typed, ownKeys(typed, manifests, new Set(["drive.speed", "nav.position"])))).toContain(
     'blackboard:\n  "spots": list<example.Point>\nroot:',
   );
 });
