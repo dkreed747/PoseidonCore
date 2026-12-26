@@ -110,7 +110,7 @@ page has every robot of `deploy/config/team.json5` that was heard: where it is o
 flat as you zoom in, its track, its mission, the tree that flies with the status of each node as it
 changes, who holds control, its faults, each value with its age, and a button that stops it. After a
 failure it steps back through the ticks of the last minute, with the tree and the values as they were.
-"Build a mission" puts a new mission together from the nodes that the robot has. It cannot save it yet.
+"Build a mission" puts a new mission together from the nodes that the robot has, saves it and starts it.
 The map needs no internet. Its coast is rough and not for navigation. A stop is "not confirmed" until
 the robot says so. Like `poseidon stop` it is no emergency stop: that is the platform's. Two tabs can be
 open at once.

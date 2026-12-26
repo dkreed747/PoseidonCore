@@ -171,10 +171,11 @@ function verdict({ draft, refusals, isChecked, checkTrouble }: Builder) {
 
 export function BuilderView({ robot }: { robot: Robot }) {
   const { builder, types, trouble } = robot;
-  const { draft, refusals, manifests, chosen } = builder;
+  const { draft, refusals, manifests, chosen, saved, isSaved, busyWith } = builder;
   const root = useMemo(() => draft.root && toDefinition(draft.root), [draft.root]);
   const wrong = useMemo(() => builder.wrongNodes, [refusals]);
   const editing = useMemo(() => ({ builder, draft, chosen, wrong }), [builder, draft, chosen, wrong]);
+  const cannot = !!busyWith || robot.silent || !robot.isMine;
   return (
     <section className="builder">
       <header>
@@ -185,8 +186,23 @@ export function BuilderView({ robot }: { robot: Robot }) {
         <button disabled={!builder.canUndo} onClick={builder.undo}>
           Undo
         </button>
+        <button disabled={cannot || !root || isSaved} onClick={() => void builder.save()}>
+          {busyWith === "save" ? "Saving" : "Save"}
+        </button>
+        <button disabled={cannot || !isSaved || robot.stopping === "sent"} onClick={() => void robot.startBuilt()}>
+          {busyWith === "start" ? "Starting" : `Start on ${robot.name}`}
+        </button>
         <button onClick={robot.backToNow}>Back to now</button>
       </header>
+      <p role="status">
+        {!robot.isMine && "To save and start, take control first. "}
+        {saved && `Saved as ${saved.tree.name}${isSaved ? "." : ", without what you changed since."}`}
+      </p>
+      {builder.trouble && (
+        <p className="alarm" role="alert">
+          {builder.trouble}
+        </p>
+      )}
       <div className="bench">
         <Palette builder={builder} />
         <div className="tree">

@@ -13,7 +13,7 @@ import {
   type RecordedTick,
   type Value,
 } from "./generated/poseidon/triton/v1/triton_pb";
-import { inTurn, newId, read, readWaitsSeconds, reason, send } from "./triton";
+import { ask, inTurn, newId, readWaitsSeconds, reason, send } from "./triton";
 import { age, bareName, type Manifests, portsText, statusWord, toText, type Types } from "./value";
 
 const ticksAskedFirst = 10;
@@ -34,7 +34,7 @@ export class LookBack {
 
   async ask() {
     try {
-      const { nodes } = await read(this.robot, ListNodesRequestSchema, ListNodesReplySchema);
+      const { nodes } = await ask(this.robot, ListNodesRequestSchema, ListNodesReplySchema);
       this.manifests = new Map(nodes.map((node) => [node.type, node]));
       for (let lastTicks = ticksAskedFirst; !this.isLeft; lastTicks *= timesAsMany) {
         const { record, seconds } = await this.askFor(lastTicks);

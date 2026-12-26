@@ -57,6 +57,7 @@ button {
   outline-offset: 2px;
 }
 .alarm {
+  overflow-wrap: anywhere;
   color: var(--magenta);
   font-weight: 700;
 }
