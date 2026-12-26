@@ -5,6 +5,7 @@ import {
   NodeKind,
   type NodeManifest,
   NodeStatus,
+  type SavedTree,
   type TypeDescriptor,
   TypeKind,
   type TypeRef,
@@ -91,6 +92,8 @@ export const kindWord = (kind?: NodeKind) => (kind ? (NodeKind[kind]?.toLowerCas
 export const statusWord = (status?: NodeStatus) =>
   status === undefined ? "" : (NodeStatus[status]?.toLowerCase() ?? `status ${status}`);
 
+export const shortKey = ({ name, hash }: SavedTree) => (hash.length ? `${name}@${hex(hash.slice(0, 3))}` : name);
+export const shortType = (type: string) => type.replace(/(@.{6}).*/, "$1");
 export const bareName = (type: string) => type.split("@")[0]!;
 
 export function portsText(

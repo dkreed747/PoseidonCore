@@ -4,11 +4,16 @@ import { type Around, Builder } from "./builder";
 import {
   CheckTreeReplySchema,
   CheckTreeRequestSchema,
+  GetSavedTreeReplySchema,
+  GetSavedTreeRequestSchema,
   GetTreeReplySchema,
+  ListSavedTreesReplySchema,
   NodeKind,
   NodeManifestSchema,
   ResultCode,
+  SavedTreeSchema,
   SaveTreeReplySchema,
+  SaveTreeRequestSchema,
   StartMissionReplySchema,
   StartMissionRequestSchema,
 } from "./generated/poseidon/triton/v1/triton_pb";
@@ -22,6 +27,19 @@ const noAnswer = () => new Response("", { status: 504 });
 const refused = (schema: typeof CheckTreeReplySchema | typeof SaveTreeReplySchema, message: string) =>
   reply(schema, { header: { code: ResultCode.VALIDATION_FAILED, message } });
 
+const savedTree = (name: string, digit: number, fields: MessageInitShape<typeof SavedTreeSchema> = {}) =>
+  create(SavedTreeSchema, {
+    libraryId: digit,
+    name,
+    hash: new Uint8Array(32).fill(digit),
+    revision: 1,
+    newest: true,
+    ...fields,
+  });
+const fileOf = (name: string) =>
+  `poseidon: 1\ntree: ${name}\nfallback: none\nroot:\n  type: Fly\n  id: 6\n  ports: {to: {x: 5.0}}\n`;
+
+let library: ReturnType<typeof savedTree>[];
 let answers: Record<string, () => Response | Promise<Response>>;
 let asked: { operation: string; body: Uint8Array }[];
 let builder: Builder;
@@ -32,9 +50,15 @@ const settle = () => vi.advanceTimersByTimeAsync(400);
 beforeEach(() => {
   vi.useFakeTimers();
   asked = [];
+  library = [];
   answers = {
+    "library/list": () => reply(ListSavedTreesReplySchema, { trees: library })(),
+    "library/get": reply(GetSavedTreeReplySchema, { file: fileOf("patrol") }),
     "library/check": reply(CheckTreeReplySchema, {}),
-    "library/save": reply(SaveTreeReplySchema, { tree: { libraryId: 4, name: "mission" } }),
+    "library/save": () => {
+      library = [savedTree("mission", 4, { revision: 0 })];
+      return reply(SaveTreeReplySchema, { tree: library[0] })();
+    },
     "tree/get": reply(GetTreeReplySchema, { tree: { name: "mission" } }),
     "execution/start": reply(StartMissionReplySchema, {}),
   };
@@ -262,6 +286,7 @@ test("a save keeps the draft that was sent, and a second press waits for the fir
   const { draft } = builder;
   const saving = builder.save();
   expect(await builder.save()).toBe(false);
+  await vi.advanceTimersByTimeAsync(0);
   builder.rename("patrol");
   answer(reply(SaveTreeReplySchema, { tree: { libraryId: 4, name: "mission" } })());
   expect(await saving).toBe(true);
@@ -302,4 +327,132 @@ test("a start that has not left the page when Stop is pressed never leaves it", 
   answer(reply(GetTreeReplySchema, { tree: { name: "mission" } })());
   expect(await starting).toBe(false);
   expect(of("execution/start")).toEqual([]);
+});
+
+const openPatrol = async (tree = savedTree("patrol", 7)) => {
+  library = [tree];
+  await builder.browse();
+  expect(await builder.open(tree)).toBe(true);
+};
+const savedFiles = () => of("library/save").map((body) => fromBinary(SaveTreeRequestSchema, body).file);
+
+test("a saved mission opens by its hash, can start as it is, and is saved again with a change", async () => {
+  await openPatrol();
+  expect(of("library/get").map((body) => fromBinary(GetSavedTreeRequestSchema, body).hash)).toEqual([library[0]!.hash]);
+  expect(builder.library).toBeUndefined();
+  expect(builder.isSaved).toBe(true);
+  builder.setPort(6, "to", "{ x: 6 }");
+  expect(builder.isSaved).toBe(false);
+  expect(await builder.save()).toBe(true);
+  expect(savedFiles()).toEqual([expect.stringMatching(/^poseidon: 1\ntree: "patrol"\nfallback: none\nroot:[^]*to: { x: 6 }/)]);
+});
+
+test("the draft that an opened mission replaces is one undo away, with what it was saved as", async () => {
+  await builder.save();
+  const { draft } = builder;
+  await openPatrol();
+  expect(builder.hasReplaced).toBe(true);
+  expect(builder.savedFrom?.name).toBe("patrol");
+  builder.setPort(6, "to", "5");
+  expect(builder.hasReplaced).toBe(false);
+  builder.undo();
+  builder.undo();
+  expect(builder.draft).toBe(draft);
+  expect(builder.savedFrom).toBeUndefined();
+  expect(builder.isSaved).toBe(false);
+});
+
+test("a file with what the page does not know is not opened, and the draft stays", async () => {
+  const { draft } = builder;
+  answers["library/get"] = reply(GetSavedTreeReplySchema, { file: `${fileOf("patrol")}  retries: 3\n` });
+  library = [savedTree("patrol", 7)];
+  expect(await builder.open(library[0]!)).toBe(false);
+  expect(builder.trouble).toBe(
+    "patrol cannot be shown here, and stays as it is: a node of the file has 'retries', which this page does not know",
+  );
+  expect(builder.draft).toBe(draft);
+});
+
+test.each([
+  ["saved by somebody else", () => [savedTree("patrol", 8), savedTree("patrol", 7, { newest: false })], "The robot has another patrol@080808"],
+  ["edited", () => [savedTree("patrol", 7, { revision: 2 })], "The robot has edits of patrol that are not in this draft"],
+  ["deleted", () => [], "patrol was deleted on the robot"],
+])("a mission that was %s since it was opened is saved over only when asked twice", async (_, now, words) => {
+  await openPatrol();
+  builder.setPort(6, "to", "5");
+  library = now();
+  expect(await builder.save()).toBe(false);
+  expect(savedFiles()).toEqual([]);
+  expect(builder.trouble).toContain(`Not saved yet. ${words}`);
+  expect(builder.canSaveAllTheSame).toBe(true);
+  expect(await builder.saveAllTheSame()).toBe(true);
+  expect(savedFiles()).toHaveLength(1);
+  expect(builder.canSaveAllTheSame).toBe(false);
+});
+
+test("what comes between the two presses is asked about too", async () => {
+  await openPatrol();
+  builder.setPort(6, "to", "5");
+  library = [savedTree("patrol", 8)];
+  await builder.save();
+  library = [savedTree("patrol", 9)];
+  expect(await builder.saveAllTheSame()).toBe(false);
+  expect(builder.trouble).toContain("another patrol@090909");
+  expect(savedFiles()).toEqual([]);
+});
+
+test("a new mission, or a renamed one, is not saved over one of that name without a word", async () => {
+  library = [savedTree("mission", 3)];
+  expect(await builder.save()).toBe(false);
+  expect(builder.trouble).toContain("another mission@030303");
+  await openPatrol();
+  library.push(savedTree("mission", 3));
+  builder.rename("mission");
+  expect(builder.canSaveAllTheSame).toBe(false);
+  expect(await builder.save()).toBe(false);
+  expect(builder.trouble).toContain("another mission@030303");
+});
+
+test("an undo past an opened mission does not hide what others saved before it", async () => {
+  await openPatrol();
+  builder.setPort(6, "to", "5");
+  await openPatrol(savedTree("patrol", 8));
+  builder.undo();
+  expect(await builder.save()).toBe(false);
+  expect(builder.trouble).toContain("another patrol@080808");
+});
+
+test("a look at what was saved here does not make it another's", async () => {
+  await builder.save();
+  builder.setPort(1, "to", "5");
+  answers["library/get"] = reply(GetSavedTreeReplySchema, { file: fileOf("mission") });
+  await builder.open(library[0]!);
+  builder.undo();
+  expect(await builder.save()).toBe(true);
+});
+
+test("a save that was not confirmed may be the one that the robot has", async () => {
+  answers["library/save"] = noAnswer;
+  await builder.save();
+  library = [savedTree("mission", 5)];
+  await builder.save();
+  expect(builder.trouble).toContain("It may be your last save, which the robot did not confirm.");
+});
+
+test.each([
+  ["an older one", { newest: false }],
+  ["one with edits", { revision: 3 }],
+])("%s opens as a draft to save, as its number would start something else", async (_, fields) => {
+  await openPatrol(savedTree("patrol", 7, fields));
+  expect(builder.isSaved).toBe(false);
+  expect(await builder.save()).toBe(true);
+});
+
+test("a name typed while a save is under way changes nothing about what is saved", async () => {
+  await openPatrol();
+  builder.setPort(6, "to", "5");
+  const saving = builder.save();
+  builder.rename("loiter");
+  expect(await saving).toBe(true);
+  expect(savedFiles()).toEqual([expect.stringContaining('tree: "patrol"')]);
 });

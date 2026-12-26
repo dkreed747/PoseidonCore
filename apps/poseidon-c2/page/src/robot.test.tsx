@@ -6,9 +6,11 @@ import {
   GetFailureReplySchema,
   GetIdentityReplySchema,
   GetMissionStateReplySchema,
+  GetSavedTreeReplySchema,
   GetTreeReplySchema,
   KeyRole,
   ListKeysReplySchema,
+  ListSavedTreesReplySchema,
   ListNodesReplySchema,
   ListTypesReplySchema,
   GetTreeRequestSchema,
@@ -91,6 +93,7 @@ beforeEach(async () => {
     "catalog/nodes": reply(ListNodesReplySchema, {}),
     "tree/get": treeOf("patrol"),
     "blackboard/read": valueOf(7, 2),
+    "library/list": reply(ListSavedTreesReplySchema, {}),
   };
   vi.stubGlobal("fetch", async (url: string, { body }: { body: Uint8Array }) => {
     const operation = url.split("/v1/")[1]!;
@@ -109,6 +112,7 @@ beforeEach(async () => {
   await robot.look();
 });
 afterEach(() => {
+  hearSummary({ state: MissionState.STOPPED });
   me.name = "";
   vi.useRealTimers();
 });
@@ -705,6 +709,25 @@ test("the builder takes the place of what is live, and Stop stays", async () => 
   expect(shown()).not.toContain("The mission tree");
   robot.backToNow();
   expect(shown()).toContain("The mission tree");
+});
+
+test("an opened mission shows what is saved with it, its older revision, and a port that the newest does not have", async () => {
+  const hash = new Uint8Array(32).fill(0xab);
+  const older = { libraryId: 2, name: "patrol", hash, revision: 3 };
+  answers["catalog/nodes"] = reply(ListNodesReplySchema, { nodes: [{ type: "Circle", kind: NodeKind.SUBTREE }] });
+  answers["library/list"] = reply(ListSavedTreesReplySchema, { trees: [{ ...older, newest: true }, { ...older, hash: hash.with(0, 1), libraryId: 3 }] });
+  answers["library/get"] = reply(GetSavedTreeReplySchema, {
+    file: `poseidon: 1\ntree: patrol\nrole: scout\nblackboard:\n  laps: int\nroot:\n  type: Circle@${"cd".repeat(32)}\n  id: 1\n  ports: {dwell: 5.0}\n`,
+  });
+  await robot.build();
+  await robot.builder.browse();
+  expect(shown()).toContain("patrol@ababab , edited since 1 older of patrol patrol@01abab , an older one, edited since");
+  await robot.builder.open(robot.builder.library![1]!);
+  expect(shown()).toContain("Opened from patrol@01abab, an older one, edited since.");
+  expect(shown()).toContain("The edits that the robot has of it are not in this draft");
+  expect(shown()).toContain("Also in the file, and saved as it is role: scout $laps: int");
+  expect(shown()).toContain("Circle@cdcdcd 1");
+  expect(shown()).toContain("dwell not a port of the Circle that the robot has now");
 });
 
 test("the builder asks again for what was lost, and for the nodes after a restart of the Core", async () => {

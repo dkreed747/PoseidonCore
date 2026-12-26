@@ -1,6 +1,12 @@
-import { type NodeDefinition, NodeDefinitionSchema, NodeKind, PortDirection } from "./generated/poseidon/triton/v1/triton_pb";
+import {
+  type NodeDefinition,
+  NodeDefinitionSchema,
+  NodeKind,
+  PortDirection,
+  type SavedTree,
+} from "./generated/poseidon/triton/v1/triton_pb";
 import { create } from "@bufbuild/protobuf";
-import { type Manifests, typeText } from "./value";
+import { bareName, type Manifests, typeText } from "./value";
 
 export type DraftNode = {
   id: number;
@@ -8,11 +14,20 @@ export type DraftNode = {
   ports: Readonly<Record<string, string>>;
   children: readonly DraftNode[];
 };
-export type Draft = { name: string; lastId: number; root?: DraftNode };
+export type Draft = {
+  name: string;
+  lastId: number;
+  root?: DraftNode;
+  kept: string;
+  ownPorts: ReadonlyMap<string, string>;
+  declared: ReadonlyMap<string, string>;
+  from?: SavedTree;
+  newestThen?: SavedTree;
+};
 export type Where = "before" | "inside" | "after";
 type Place = { at: number; where: Where };
 
-export const emptyDraft: Draft = { name: "mission", lastId: 0 };
+export const emptyDraft: Draft = { name: "mission", lastId: 0, kept: "", ownPorts: new Map(), declared: new Map() };
 
 export function find(node: DraftNode | undefined, id: number): DraftNode | undefined {
   if (!node || node.id === id) return node;
@@ -43,7 +58,7 @@ function beside(node: DraftNode, made: DraftNode, at: number, offset: number): D
 }
 
 const takesChildren = ({ type }: DraftNode, manifests: Manifests) =>
-  [NodeKind.COMPOSITE, NodeKind.DECORATOR].includes(manifests.get(type)?.kind ?? NodeKind.UNSPECIFIED);
+  [NodeKind.COMPOSITE, NodeKind.DECORATOR].includes(manifests.get(bareName(type))?.kind ?? NodeKind.UNSPECIFIED);
 
 function put(draft: Draft, made: DraftNode, { at, where }: Place, manifests: Manifests): Draft {
   const { root, lastId } = draft;
@@ -114,14 +129,13 @@ export const brokenPorts = ({ root }: Draft) =>
       .map(([port]) => `node ${id} (${type}): port '${port}' has a bracket or a quote without its other half`),
   );
 
-export function ownKeys({ root }: Draft, manifests: Manifests, vehicleKeys: ReadonlySet<string>) {
-  const own = new Map<string, string>();
+export function ownKeys({ root, declared, ownPorts }: Draft, manifests: Manifests, vehicleKeys: ReadonlySet<string>) {
+  const own = new Map(declared);
   for (const { type, ports } of root ? allNodes(root) : []) {
-    for (const { name, direction, type: portType } of manifests.get(type)?.ports ?? []) {
+    for (const { name, direction, type: portType } of manifests.get(bareName(type))?.ports ?? []) {
       const key = ports[name]?.trim().match(/^\$([^$\s]\S*)$/)?.[1];
-      if (key && direction === PortDirection.OUTPUT && !vehicleKeys.has(key) && !own.has(key)) {
-        own.set(key, typeText(portType));
-      }
+      if (!key || direction !== PortDirection.OUTPUT) continue;
+      if (![vehicleKeys, own, ownPorts].some((known) => known.has(key))) own.set(key, typeText(portType));
     }
   }
   return own;
@@ -144,12 +158,13 @@ function nodeLines(node: DraftNode): string[] {
 }
 
 export function toFile(draft: Draft, manifests: Manifests, vehicleKeys: ReadonlySet<string>) {
-  const { name, root } = draft;
+  const { name, root, kept } = draft;
   if (!root) return "";
   const own = [...ownKeys(draft, manifests, vehicleKeys)];
   return [
     "poseidon: 1",
     `tree: ${JSON.stringify(name)}`,
+    ...(kept ? [kept] : []),
     ...(own.length ? ["blackboard:", ...own.map(([key, type]) => `  ${JSON.stringify(key)}: ${type}`)] : []),
     "root:",
     ...nodeLines(root).map((line) => `  ${line}`),
