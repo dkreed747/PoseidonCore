@@ -8,6 +8,7 @@
 #include <expected>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -122,7 +123,8 @@ class SavedState {
       std::unexpected{"the record does not say when it last flew"};
   std::set<std::string> without_edits_;
   Mission kept_mission_;
-  double noted_at_ = 0;
+  Sighting seen_;
+  double seen_at_ = -std::numeric_limits<double>::infinity();
   std::shared_ptr<const Progress> kept_progress_;
 
   std::mutex mutex_;
