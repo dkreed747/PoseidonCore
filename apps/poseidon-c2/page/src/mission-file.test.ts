@@ -110,3 +110,8 @@ test("a key that the file writes and does not declare is the vehicle's, also onc
   expect(ownKeys(draft, manifests, new Set()).has("winch.speed")).toBe(false);
   expect(ownKeys(setPort(draft, 7, "found", "$mine"), manifests, new Set()).get("mine")).toBe("float");
 });
+
+test("a port without a value stays bound to nothing", () => {
+  const draft = fromFile("poseidon: 1\ntree: a\nroot:\n  type: Find\n  id: 1\n  ports:\n    by:\n");
+  expect(draft.root?.ports).toEqual({ by: "~" });
+});

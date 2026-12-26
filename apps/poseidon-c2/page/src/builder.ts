@@ -59,7 +59,7 @@ export class Builder {
   isChecked = false;
   checkTrouble = "";
   busyWith: "" | "list" | "open" | "save" | "start" = "";
-  saved?: { draft: Draft; tree: SavedTree };
+  base?: { draft: Draft; tree: SavedTree; canStart: boolean };
   library?: SavedTree[];
 
   private known = new Map<string, SavedTree | undefined>();
@@ -83,11 +83,16 @@ export class Builder {
   }
 
   get isSaved() {
-    return this.saved?.draft === this.draft;
+    return !!this.base?.canStart && this.base.draft === this.draft;
   }
 
-  get savedFrom() {
-    return this.saved?.draft.from === this.draft.from ? this.saved?.tree : undefined;
+  get comesFrom() {
+    const { base, draft } = this;
+    return base?.draft.from === draft.from ? base?.tree : draft.from;
+  }
+
+  get isChanged() {
+    return this.base?.draft !== this.draft;
   }
 
   get hasReplaced() {
@@ -129,7 +134,7 @@ export class Builder {
   }
 
   restarted() {
-    this.saved = undefined;
+    if (this.base) this.base.canStart = false;
   }
 
   readonly choose = (id: number) => {
@@ -189,7 +194,7 @@ export class Builder {
       const draft = { ...opened, from, newestThen };
       this.focus = { id: opened.root!.id };
       this.change(draft);
-      this.saved = from.newest && from.revision === 1 ? { draft, tree: from } : undefined;
+      this.base = { draft, tree: from, canStart: from.newest && from.revision === 1 };
     });
 
   readonly saveAllTheSame = () => {
@@ -208,11 +213,10 @@ export class Builder {
       }
       try {
         const { tree } = await ask(this.robot, SaveTreeRequestSchema, SaveTreeReplySchema, { file });
-        this.saved = tree && { draft, tree };
+        if (tree) this.base = { draft, tree, canStart: tree.revision <= 1 };
         this.known.set(draft.name, tree);
         this.saveWasLost = false;
         if (tree && tree.revision > 1) {
-          this.saved = undefined;
           throw new Error(`${tree.name} is saved, but the robot keeps the edits of it that fly now, and a start would fly them. Stop it and save again to start this draft`);
         }
       } catch (error) {
@@ -226,13 +230,14 @@ export class Builder {
   };
 
   readonly start = async () => {
-    if (!this.saved || !this.isSaved || this.around().isStopping) return false;
-    const { tree } = this.saved;
+    const { base } = this;
+    if (!base || !this.isSaved || this.around().isStopping) return false;
+    const { tree } = base;
     const { stops } = this.around();
     const about = () => [this.around().control, this.around().mission, this.around().stops];
     return this.during("start", about, async () => {
       if (!(await this.isStill(tree))) {
-        this.saved = undefined;
+        base.canStart = false;
         throw new Error(`${tree.name} is not what was saved here any more. Save it again to start it`);
       }
       await inTurn(() => {

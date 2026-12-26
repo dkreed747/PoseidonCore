@@ -29,6 +29,7 @@ import {
   StopMissionRequestSchema,
   type Summary,
   SummarySchema,
+  TreeKind,
   TypeKind,
 } from "./generated/poseidon/triton/v1/triton_pb";
 import { Drawn } from "./drawn";
@@ -715,15 +716,27 @@ test("an opened mission shows what is saved with it, its older revision, and a p
   const hash = new Uint8Array(32).fill(0xab);
   const older = { libraryId: 2, name: "patrol", hash, revision: 3 };
   answers["catalog/nodes"] = reply(ListNodesReplySchema, { nodes: [{ type: "Circle", kind: NodeKind.SUBTREE }] });
-  answers["library/list"] = reply(ListSavedTreesReplySchema, { trees: [{ ...older, newest: true }, { ...older, hash: hash.with(0, 1), libraryId: 3 }] });
+  answers["library/list"] = reply(ListSavedTreesReplySchema, {
+    trees: [
+      { libraryId: 5, name: "Circle", hash, revision: 1, newest: true, kind: TreeKind.SUBTREE },
+      { libraryId: 4, name: "broken", revision: 1, newest: true },
+      { ...older, newest: true },
+      { ...older, hash: hash.with(0, 1), libraryId: 3 },
+    ],
+  });
   answers["library/get"] = reply(GetSavedTreeReplySchema, {
     file: `poseidon: 1\ntree: patrol\nrole: scout\nblackboard:\n  laps: int\nroot:\n  type: Circle@${"cd".repeat(32)}\n  id: 1\n  ports: {dwell: 5.0}\n`,
   });
   await robot.build();
   await robot.builder.browse();
-  expect(shown()).toContain("patrol@ababab , edited since 1 older of patrol patrol@01abab , an older one, edited since");
-  await robot.builder.open(robot.builder.library![1]!);
-  expect(shown()).toContain("Opened from patrol@01abab, an older one, edited since.");
+  expect(shown()).toContain(
+    "log say why patrol@ababab , edited since 1 older of patrol patrol@01abab , an older one, edited since Circle@ababab , a subtree",
+  );
+  expect(renderToStaticMarkup(<Panel robot={robot} connected />)).toContain(
+    '<button disabled="">broken<small>, does not compile on this robot: `poseidon start broken`',
+  );
+  await robot.builder.open(robot.builder.library!.at(-1)!);
+  expect(shown()).toContain("This is patrol@01abab, an older one, edited since. Save it to start it.");
   expect(shown()).toContain("The edits that the robot has of it are not in this draft");
   expect(shown()).toContain("Also in the file, and saved as it is role: scout $laps: int");
   expect(shown()).toContain("Circle@cdcdcd 1");

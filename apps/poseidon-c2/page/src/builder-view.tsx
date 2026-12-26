@@ -188,18 +188,20 @@ function ChosenNode({ robot }: { robot: Robot }) {
   );
 }
 
-function OpenedNotice({ builder: { draft, hasReplaced, savedFrom } }: { builder: Builder }) {
-  const { from, kept, declared } = draft;
+function standing({ comesFrom, isChanged, isSaved }: Builder) {
+  if (!comesFrom) return "";
+  const which = `${shortKey(comesFrom)}${treeWords(comesFrom)}`;
+  if (isSaved) return `This is ${which}, as it is saved.`;
+  const what = isChanged ? `Not saved. This comes from ${which}.` : `This is ${which}. Save it to start it.`;
+  return comesFrom.revision > 1 ? `${what} The edits that the robot has of it are not in this draft.` : what;
+}
+
+function OpenedNotice({ builder }: { builder: Builder }) {
+  const { hasReplaced, draft } = builder;
+  const { kept, declared } = draft;
   const alsoIn = [kept, ...[...declared].map(([key, type]) => `$${key}: ${type}`)].filter(Boolean);
   return (
     <>
-      {from && (
-        <p>
-          Opened from {shortKey(from)}
-          {treeWords(from)}.{" "}
-          {from.revision !== 1 && !savedFrom && "The edits that the robot has of it are not in this draft, which is the file as it was saved."}
-        </p>
-      )}
       {hasReplaced && <p>Undo brings back the draft that was here.</p>}
       {alsoIn.length > 0 && (
         <details open>
@@ -219,7 +221,7 @@ function verdict({ draft, refusals, isChecked, checkTrouble }: Builder) {
 
 export function BuilderView({ robot }: { robot: Robot }) {
   const { builder, types, trouble } = robot;
-  const { draft, refusals, manifests, chosen, savedFrom, isSaved, busyWith } = builder;
+  const { draft, refusals, manifests, chosen, isSaved, busyWith } = builder;
   const edges = edgeWords[useSetting(treeDirection)];
   const root = useMemo(() => draft.root && toDefinition(draft.root), [draft.root]);
   const wrong = useMemo(() => builder.wrongNodes, [refusals]);
@@ -237,7 +239,8 @@ export function BuilderView({ robot }: { robot: Robot }) {
         </button>
         <button
           aria-expanded={!!builder.library}
-          disabled={!!busyWith || robot.silent || !manifests.size}
+          id="open-saved"
+          disabled={robot.silent || !manifests.size}
           onClick={() => (builder.library ? builder.closeLibrary() : void builder.browse())}
         >
           {busyWith === "list" || busyWith === "open" ? "Opening" : "Open"}
@@ -255,7 +258,7 @@ export function BuilderView({ robot }: { robot: Robot }) {
       </header>
       <p role="status">
         {!robot.isMine && "To save and start, take control first. "}
-        {savedFrom && `Saved as ${savedFrom.name}${isSaved ? "." : ", without what you changed since."}`}
+        {standing(builder)}
       </p>
       {builder.trouble && (
         <div role="alert">

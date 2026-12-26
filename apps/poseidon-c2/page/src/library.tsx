@@ -1,14 +1,16 @@
+import { useEffect, useState } from "react";
 import type { Builder } from "./builder";
 import { type SavedTree, TreeKind } from "./generated/poseidon/triton/v1/triton_pb";
 import { shortKey } from "./value";
 
-export const treeWords = ({ kind, newest, byHand, revision, hash }: SavedTree) =>
+const isSubtree = ({ kind }: SavedTree) => kind === TreeKind.SUBTREE;
+
+export const treeWords = (tree: SavedTree) =>
   [
-    kind === TreeKind.SUBTREE && "a subtree",
-    !newest && "an older one",
-    byHand && "written by hand",
-    revision !== 1 && "edited since",
-    !hash.length && "not usable on this robot",
+    isSubtree(tree) && "a subtree",
+    !tree.newest && "an older one",
+    tree.revision > 1 && "edited since",
+    !tree.hash.length && `does not compile on this robot: \`poseidon start ${tree.name}\` and the Core's log say why`,
   ]
     .filter(Boolean)
     .map((words) => `, ${words}`)
@@ -23,10 +25,27 @@ const Choices = ({ builder, trees }: { builder: Builder; trees: SavedTree[] }) =
   ));
 
 export function Library({ builder, trees }: { builder: Builder; trees: SavedTree[] }) {
+  const [wanted, setWanted] = useState("");
+  useEffect(() => () => document.getElementById("open-saved")?.focus(), []);
+  const found = trees.filter(({ name }) => name.toLowerCase().includes(wanted.toLowerCase()));
+  const groups = [...Map.groupBy(found, ({ name }) => name)];
+  const missionsFirst = groups.sort(([, [a]], [, [b]]) => Number(isSubtree(a!)) - Number(isSubtree(b!)));
   return (
-    <section className="library" aria-label="Saved on the robot">
-      {!trees.length && <p>Nothing is saved on the robot.</p>}
-      {[...Map.groupBy(trees, ({ name }) => name)].map(([name, ofName]) => {
+    <section
+      className="library"
+      aria-label="Saved on the robot"
+      onKeyDown={({ key }) => key === "Escape" && builder.closeLibrary()}
+    >
+      <input
+        type="search"
+        aria-label="Find a mission"
+        placeholder="Find a mission"
+        autoFocus
+        value={wanted}
+        onChange={({ target }) => setWanted(target.value)}
+      />
+      {!found.length && <p>{trees.length ? "Nothing saved has that name." : "Nothing is saved on the robot."}</p>}
+      {missionsFirst.map(([name, ofName]) => {
         const older = ofName.filter(({ newest }) => !newest);
         return (
           <div key={name}>

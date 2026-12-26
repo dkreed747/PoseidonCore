@@ -291,7 +291,7 @@ test("a save keeps the draft that was sent, and a second press waits for the fir
   answer(reply(SaveTreeReplySchema, { tree: { libraryId: 4, name: "mission" } })());
   expect(await saving).toBe(true);
   expect(of("library/save")).toHaveLength(1);
-  expect(builder.saved?.draft).toBe(draft);
+  expect(builder.base?.draft).toBe(draft);
   expect(await builder.start()).toBe(false);
   expect(of("execution/start")).toEqual([]);
 });
@@ -352,13 +352,13 @@ test("the draft that an opened mission replaces is one undo away, with what it w
   const { draft } = builder;
   await openPatrol();
   expect(builder.hasReplaced).toBe(true);
-  expect(builder.savedFrom?.name).toBe("patrol");
+  expect(builder.comesFrom?.name).toBe("patrol");
   builder.setPort(6, "to", "5");
   expect(builder.hasReplaced).toBe(false);
   builder.undo();
   builder.undo();
   expect(builder.draft).toBe(draft);
-  expect(builder.savedFrom).toBeUndefined();
+  expect(builder.comesFrom).toBeUndefined();
   expect(builder.isSaved).toBe(false);
 });
 
@@ -497,4 +497,38 @@ test("a new mission has nothing of the one before, which is one undo away", asyn
   builder.undo();
   builder.undo();
   expect(builder.draft).toBe(draft);
+});
+
+test("what another client saved is not asked about once it was opened, also after a save from here", async () => {
+  await builder.save();
+  library = [savedTree("mission", 8)];
+  answers["library/get"] = reply(GetSavedTreeReplySchema, { file: fileOf("mission") });
+  await builder.open(library[0]!);
+  builder.setPort(6, "to", "5");
+  expect(await builder.save()).toBe(true);
+});
+
+test("a mission that was deleted while the list was open is not opened", async () => {
+  const { draft } = builder;
+  expect(await builder.open(savedTree("patrol", 7))).toBe(false);
+  expect(builder.trouble).toBe("patrol was deleted on the robot");
+  expect(builder.draft).toBe(draft);
+});
+
+test("a save that a slow disk may still finish counts as one that was not confirmed", async () => {
+  answers["library/save"] = reply(SaveTreeReplySchema, { header: { code: ResultCode.NOT_WRITABLE, message: "slow" } });
+  await builder.save();
+  library = [savedTree("mission", 5)];
+  await builder.save();
+  expect(builder.trouble).toContain("It may be your last save");
+});
+
+test("a draft comes from what it was last saved as, also under another name", async () => {
+  await openPatrol(savedTree("patrol", 7, { newest: false }));
+  expect(builder.isChanged).toBe(false);
+  await builder.save();
+  expect(builder.comesFrom?.hash[0]).toBe(4);
+  builder.rename("loiter");
+  expect(builder.isChanged).toBe(true);
+  expect(builder.comesFrom?.hash[0]).toBe(4);
 });

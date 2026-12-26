@@ -46,6 +46,12 @@
 .library button:not(:disabled):hover {
   background: var(--blue-wash);
 }
+.library input {
+  width: 100%;
+}
+.library > p {
+  padding: 8px 14px;
+}
 .library small,
 .library summary {
   color: var(--soft);
