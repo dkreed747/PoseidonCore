@@ -47,5 +47,5 @@ with no adapter for a real autopilot.
   at the next restart of the Core. In one case an older edit comes back in its place ([#571](https://github.com/dkreed747/poseidoncore/issues/571)).
 - **All robots of a team need the same release.** Frames of another version, and keys of another type, are
   dropped, and the log names them.
-- Later versions may still change mission files, plugins and the API. From 1.0.0 on they stay stable
-  ([#532](https://github.com/dkreed747/poseidoncore/issues/532)).
+- Later versions may still change mission files, plugins and the API. From 1.0.0 on
+  [five promises](https://github.com/dkreed747/poseidoncore/blob/main/docs/site/promises.rst) hold.
