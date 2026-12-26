@@ -114,7 +114,8 @@ through robot 3`` names a robot whose best way is through another. ``robot 3 has
 Core did. The last values it sent before stay, with their age, until new ones come.
 
 This page's modem reaches only its own process, so with it a Core hears nobody. With yours, more lines
-may come. Each begins with the name of the link, and the last three come once:
+may come. Each begins with the name of the link. The last four come once,
+and the one that names a version once for each version:
 
 .. list-table::
    :header-rows: 1
@@ -125,7 +126,10 @@ may come. Each begins with the name of the link, and the last three come once:
      - Three of your ``turn_s`` passed in silence, more where frames are lost, and at least 3 s. That is
        normal for a robot out of reach. If it comes and goes all the time, ``turn_s`` is shorter than that robot's turns
    * - ``got 64 bytes that are no frame of this version``
-     - Your link changes frames on the way, or adds to them. Or the other Core is of another version
+     - Your link changes frames on the way, or adds to them
+   * - ``got 64 bytes that are noise, or a frame of version 4``
+     - The other robot has another release of Poseidon: give both the same. Or your link changes the first byte of
+       a frame
    * - ``hears itself, or another robot with its number 2``
      - Your link hands in the frames it sent: drop them. Or two platform files have one ``number``
    * - ``robot 3 sends far more frames than the link has turns, so some are dropped``

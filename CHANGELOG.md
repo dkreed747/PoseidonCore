@@ -45,6 +45,7 @@ with no adapter for a real autopilot.
 - **`poseidon stop` ends the mission. It is no emergency stop:** that is the vehicle's own.
 - **An edit is not a save.** A change by `set`, `insert` or `remove` to a mission that is not flying is gone
   at the next restart of the Core. In one case an older edit comes back in its place ([#571](https://github.com/dkreed747/poseidoncore/issues/571)).
-- **All robots of a team need the same release.** What another release sends is dropped ([#621](https://github.com/dkreed747/poseidoncore/issues/621)).
+- **All robots of a team need the same release.** Frames of another version, and keys of another type, are
+  dropped, and the log names them.
 - Later versions may still change mission files, plugins and the API. From 1.0.0 on they stay stable
   ([#532](https://github.com/dkreed747/poseidoncore/issues/532)).
