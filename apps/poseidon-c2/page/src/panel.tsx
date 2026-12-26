@@ -142,7 +142,6 @@ export function Panel({ robot, connected }: { robot: Robot; connected: boolean }
               {controlLine(robot)}
               {robot.boot.mission?.role && `, its role is ${robot.boot.mission.role}`}
             </p>
-            {robot.summary && <ControlForm robot={robot} />}
           </div>
           <button className="stop" onClick={() => void robot.stop()}>
             Stop {robot.name}
@@ -151,6 +150,7 @@ export function Panel({ robot, connected }: { robot: Robot; connected: boolean }
         {robot.stopping && <StopNotice robot={robot} />}
       </header>
       <Drawn>
+        {robot.summary && <ControlForm robot={robot} />}
         <Notices robot={robot} />
         {robot.isBuilding ? (
           <BuilderView robot={robot} />

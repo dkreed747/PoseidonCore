@@ -28,8 +28,10 @@ import { Boot } from "./boot";
 import { Builder } from "./builder";
 import type { Live } from "./live";
 import { LookBack } from "./record";
+import { remember } from "./setting";
 import { Track } from "./track";
 import { type Heard, me, newId, read, readWaitsSeconds, reason, Refused, send } from "./triton";
+import { whileSame } from "./trouble";
 import { placeKeyIn, toPlace, type Types } from "./value";
 
 type Reading = { spec: KeySpec; value?: Value; writtenAt?: number };
@@ -54,7 +56,6 @@ export class Robot {
   trouble = "";
   lookBack?: LookBack;
   isBuilding = false;
-  controlTrouble = "";
   stopping: "" | "sent" | "unconfirmed" | "confirmed" = "";
   confirmedAt?: Date;
   stopTrouble = "";
@@ -65,6 +66,7 @@ export class Robot {
   private placeKey?: KeySpec;
   private knownBoot?: number;
   private builderKnows?: Boot;
+  private controlSaid = () => "";
   private looking = false;
   private openStop?: Uint8Array;
   private lastHeardMs = performance.now();
@@ -73,7 +75,7 @@ export class Robot {
     readonly id: string,
     private readonly changed: () => void,
   ) {
-    this.builder = new Builder(id, () => new Set(this.keys.map(({ name }) => name)), changed);
+    this.builder = new Builder(id, () => this.around, changed);
   }
 
   get summary() {
@@ -94,6 +96,23 @@ export class Robot {
 
   get stopIsOpen() {
     return this.stopping === "sent" || this.stopping === "unconfirmed";
+  }
+
+  get controlTrouble() {
+    return this.controlSaid();
+  }
+
+  private get control() {
+    return `${this.boot.number} ${this.summary?.holder} ${this.summary?.lease}`;
+  }
+
+  private get around() {
+    const { state, libraryId, fallbackActive } = this.summary ?? {};
+    return {
+      keys: new Set(this.keys.map(({ name }) => name)),
+      control: this.control,
+      mission: `${this.boot.number} ${state} ${libraryId} ${fallbackActive}`,
+    };
   }
 
   get isMine() {
@@ -197,16 +216,30 @@ export class Robot {
     if (await this.builder.start()) this.backToNow();
   };
 
-  async giveControlTo(holder: string) {
-    this.controlTrouble = await send(
+  async takeControl(name: string) {
+    if (!(await this.giveControlTo(name, name))) return;
+    me.name = name;
+    remember("name", name);
+    this.changed();
+  }
+
+  readonly giveUpControl = () => this.giveControlTo("", me.name);
+
+  private async giveControlTo(holder: string, principal: string) {
+    const about = () => [this.control];
+    const before = about();
+    const trouble = await send(
       this.id,
       SetControlRequestSchema,
       SetControlReplySchema,
       { holder },
       newId(),
       readWaitsSeconds,
+      principal,
     ).then(() => "", reason);
+    this.controlSaid = whileSame(trouble, about, before);
     this.changed();
+    return !trouble;
   }
 
   private endStop(stopping: "" | "unconfirmed" | "confirmed") {

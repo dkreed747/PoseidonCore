@@ -1,6 +1,6 @@
 import { create, type DescMessage, fromBinary, type MessageInitShape, toBinary } from "@bufbuild/protobuf";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { Builder } from "./builder";
+import { type Around, Builder } from "./builder";
 import {
   CheckTreeReplySchema,
   CheckTreeRequestSchema,
@@ -24,6 +24,7 @@ const refused = (schema: typeof CheckTreeReplySchema | typeof SaveTreeReplySchem
 let answers: Record<string, () => Response | Promise<Response>>;
 let asked: { operation: string; body: Uint8Array }[];
 let builder: Builder;
+let around: Around;
 const of = (operation: string) => asked.filter((one) => one.operation === operation).map(({ body }) => body);
 const settle = () => vi.advanceTimersByTimeAsync(400);
 
@@ -42,7 +43,8 @@ beforeEach(() => {
   });
   vi.stubGlobal("navigator", { locks: { request: (_: string, work: () => unknown) => work() } });
   me.name = "station-1";
-  builder = new Builder("some-id", () => new Set<string>(), () => {});
+  around = { keys: new Set(), control: "station-1", mission: "running" };
+  builder = new Builder("some-id", () => around, () => {});
   builder.learn(
     new Map([
       ["Sequence", create(NodeManifestSchema, { type: "Sequence", kind: NodeKind.COMPOSITE })],
@@ -99,7 +101,8 @@ test("a mistake that the Core names by its line marks the node of that line", as
   await settle();
   const { file } = fromBinary(CheckTreeRequestSchema, of("library/check").at(-1)!);
   const lineOf = (text: string) => file.split("\n").findIndex((line) => line.includes(text)) + 1;
-  answers["library/check"] = refused(CheckTreeReplySchema, 
+  answers["library/check"] = refused(
+    CheckTreeReplySchema,
     `line ${lineOf("$nav.depth")}: node (Fly): port 'to' has $nav.depth inside a list or a map\nline ${lineOf("id: 1")}: node (Fly): no`,
   );
   builder.setPort(2, "to", "{ north: $nav.depth, east: 0 }");
@@ -217,21 +220,51 @@ test("a save that is refused says why, and nothing can start", async () => {
   expect(of("execution/start")).toEqual([]);
 });
 
-test("a start without an answer is sent again as the same request, in the person's name", async () => {
+test("each press of start is a start of its own, in the person's name", async () => {
   await builder.save();
   answers["execution/start"] = noAnswer;
   expect(await builder.start()).toBe(false);
-  answers["execution/start"] = reply(StartMissionReplySchema, { header: { code: ResultCode.BUSY, message: "busy" } });
-  expect(await builder.start()).toBe(false);
-  expect(builder.trouble).toBe("busy");
-  await builder.start();
+  expect(builder.trouble).toBe("the robot does not answer");
+  answers["execution/start"] = reply(StartMissionReplySchema, {});
+  expect(await builder.start()).toBe(true);
   const starts = of("execution/start").map((body) => fromBinary(StartMissionRequestSchema, body));
-  const ids = starts.map(({ header }) => header?.requestId.join());
-  expect(ids[1]).toBe(ids[0]);
-  expect(ids[2]).not.toBe(ids[0]);
+  expect(new Set(starts.map(({ header }) => header?.requestId.join())).size).toBe(2);
   expect(starts.map(({ libraryId, header }) => [libraryId, header?.principal])).toEqual(
-    Array(3).fill([4, "station-1"]),
+    Array(2).fill([4, "station-1"]),
   );
+});
+
+test("a refusal goes away with the draft, the holder or the mission that it was about", async () => {
+  answers["library/save"] = refused(SaveTreeReplySchema, "node 1 (Fly): no");
+  await builder.save();
+  expect(builder.trouble).toBe("The robot refuses to save it");
+  builder.setPort(1, "to", "5");
+  expect(builder.trouble).toBe("");
+  answers["library/save"] = reply(SaveTreeReplySchema, { tree: { libraryId: 4, name: "mission" } });
+  await builder.save();
+  answers["execution/start"] = reply(StartMissionReplySchema, { header: { code: ResultCode.BUSY, message: "busy" } });
+  await builder.start();
+  expect(builder.trouble).toBe("busy");
+  around.mission = "stopped";
+  expect(builder.trouble).toBe("");
+  await builder.start();
+  around.control = "station-2";
+  expect(builder.trouble).toBe("");
+});
+
+test("a save keeps the draft that was sent, and a second press waits for the first", async () => {
+  let answer = (_: Response) => {};
+  answers["library/save"] = () => new Promise((resolve) => (answer = resolve));
+  const { draft } = builder;
+  const saving = builder.save();
+  expect(await builder.save()).toBe(false);
+  builder.rename("patrol");
+  answer(reply(SaveTreeReplySchema, { tree: { libraryId: 4, name: "mission" } })());
+  expect(await saving).toBe(true);
+  expect(of("library/save")).toHaveLength(1);
+  expect(builder.saved?.draft).toBe(draft);
+  expect(await builder.start()).toBe(false);
+  expect(of("execution/start")).toEqual([]);
 });
 
 test("after a restart of the Core nothing starts by the number that the Core before it gave", async () => {

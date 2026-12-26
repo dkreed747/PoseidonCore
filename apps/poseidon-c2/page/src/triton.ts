@@ -60,8 +60,9 @@ export async function send<Request extends DescMessage, Reply extends DescMessag
   fields: MessageInitShape<Request>,
   requestId: Uint8Array,
   waitSeconds: number,
+  principal = me.name,
 ): Promise<MessageShape<Reply>> {
-  const header = create(RequestHeaderSchema, { requestId, principal: me.name });
+  const header = create(RequestHeaderSchema, { requestId, principal });
   const message = create(request, { ...fields, header } as MessageInitShape<Request>);
   const { status, bytes } = await post(
     `/poseidon/${robot}/v1/${getOption(request, operation).key}`,

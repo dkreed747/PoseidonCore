@@ -20,6 +20,7 @@ import {
   ReadKeysReplySchema,
   type RecordedChangeSchema,
   ResultCode,
+  SaveTreeReplySchema,
   SetControlReplySchema,
   SetControlRequestSchema,
   StopMissionReplySchema,
@@ -107,7 +108,10 @@ beforeEach(async () => {
   hearSummary();
   await robot.look();
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  me.name = "";
+  vi.useRealTimers();
+});
 
 test("a robot shows its name, mission, role and values", () => {
   expect(shown()).toContain("auv1 patrol running nobody holds control, its role is scout");
@@ -608,21 +612,53 @@ test("what cannot be drawn is replaced by a notice", () => {
   expect(renderToStaticMarkup(boundary.render())).toContain("Stop still works");
 });
 
-test("a person takes control by name, and a refusal says why", async () => {
-  me.name = "station-1";
+test("a person takes control by name, and a refusal says why while the same one holds it", async () => {
+  hearSummary({ holder: "lead" });
   answers["authority/control"] = reply(SetControlReplySchema, {
-    header: { code: ResultCode.PERMISSION_DENIED, message: "lead holds control" },
+    header: { code: ResultCode.PERMISSION_DENIED, message: "lead holds it" },
   });
-  await robot.giveControlTo(me.name);
-  expect(shown()).toContain("Take control lead holds control");
+  await robot.takeControl("station-1");
+  expect(shown()).toContain("Take control lead holds it");
+  expect(me.name).toBe("");
+  hearSummary();
+  expect(shown()).not.toContain("lead holds it");
   answers["authority/control"] = reply(SetControlReplySchema, { holder: "station-1" });
-  await robot.giveControlTo(me.name);
+  await robot.takeControl("station-1");
   hearSummary({ holder: "station-1" });
   expect(shown()).toContain("control is with station-1");
-  expect(shown()).toContain("Give up control");
-  const { header, holder } = fromBinary(SetControlRequestSchema, asked.at(-1)!.body);
-  expect([header?.principal, holder]).toEqual(["station-1", "station-1"]);
-  me.name = "";
+  await robot.giveUpControl();
+  const asks = asked
+    .filter(({ operation }) => operation === "authority/control")
+    .map(({ body }) => fromBinary(SetControlRequestSchema, body));
+  expect(asks.map(({ header, holder }) => [header?.principal, holder])).toEqual([
+    ["station-1", "station-1"],
+    ["station-1", "station-1"],
+    ["station-1", ""],
+  ]);
+});
+
+test("a mission is saved and started only on a robot that is heard, by who holds control", async () => {
+  const enabled = () =>
+    [...renderToStaticMarkup(<Panel robot={robot} connected />).matchAll(/<button([^>]*)>(Save|Start on auv1)</g)]
+      .filter(([, attributes]) => !attributes!.includes("disabled"))
+      .map(([, , words]) => words);
+  answers["catalog/nodes"] = reply(ListNodesReplySchema, { nodes: [{ type: "Fly", kind: NodeKind.ACTION }] });
+  answers["library/save"] = reply(SaveTreeReplySchema, { tree: { libraryId: 4, name: "mission" } });
+  me.name = "station-1";
+  await robot.build();
+  hearSummary({ holder: "station-1" });
+  expect(enabled()).toEqual([]);
+  robot.builder.place({ type: "Fly" });
+  expect(enabled()).toEqual(["Save"]);
+  await robot.builder.save();
+  expect(enabled()).toEqual(["Start on auv1"]);
+  hearSummary({ holder: "lead" });
+  expect(enabled()).toEqual([]);
+  hearSummary({ holder: "station-1" });
+  vi.advanceTimersByTime(4000);
+  expect(enabled()).toEqual([]);
+  hearSummary({ holder: "station-1", boot: 8 });
+  expect(enabled()).toEqual(["Save"]);
 });
 
 test("the builder takes the place of what is live, and Stop stays", async () => {

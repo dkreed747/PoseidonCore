@@ -10,11 +10,13 @@ import {
   StartMissionRequestSchema,
 } from "./generated/poseidon/triton/v1/triton_pb";
 import { newId, read, readWaitsSeconds, reason, Refused, send } from "./triton";
+import { whileSame } from "./trouble";
 import type { Manifests } from "./value";
 
 const checkAfterMs = 300;
 const draftsKept = 100;
 
+export type Around = { keys: ReadonlySet<string>; control: string; mission: string };
 export type Piece = { type: string } | { id: number };
 
 export const nodeOf = (refusal: string) => refusal.match(/^node (\d+)/)?.[1];
@@ -35,21 +37,24 @@ export class Builder {
   refusals: string[] = [];
   isChecked = false;
   checkTrouble = "";
-  trouble = "";
-  isBusy = false;
+  busyWith: "" | "save" | "start" = "";
   saved?: { draft: Draft; tree: SavedTree };
 
   private past: Draft[] = [];
   private typedIn?: string;
   private isAsking = false;
-  private startId?: Uint8Array;
+  private said = () => "";
   private check?: ReturnType<typeof setTimeout>;
 
   constructor(
     private readonly robot: string,
-    private readonly vehicleKeys: () => ReadonlySet<string>,
+    private readonly around: () => Around,
     private readonly drawn: () => void,
   ) {}
+
+  get trouble() {
+    return this.said();
+  }
 
   get isSaved() {
     return this.saved?.draft === this.draft;
@@ -68,7 +73,7 @@ export class Builder {
   }
 
   get ownKeys() {
-    return ownKeys(this.draft, this.manifests, this.vehicleKeys());
+    return ownKeys(this.draft, this.manifests, this.around().keys);
   }
 
   learn(manifests: Manifests) {
@@ -82,8 +87,6 @@ export class Builder {
 
   restarted() {
     this.saved = undefined;
-    this.startId = undefined;
-    this.trouble = "";
   }
 
   readonly choose = (id: number) => {
@@ -118,10 +121,10 @@ export class Builder {
     if (before) this.show(before);
   };
 
-  readonly save = () =>
-    this.during(async () => {
-      const { draft } = this;
-      const file = toFile(draft, this.manifests, this.vehicleKeys());
+  readonly save = () => {
+    const { draft } = this;
+    const file = toFile(draft, this.manifests, this.around().keys);
+    return this.during("save", () => [this.draft, this.around().control], async () => {
       try {
         const { tree } = await send(
           this.robot,
@@ -132,34 +135,21 @@ export class Builder {
           readWaitsSeconds,
         );
         this.saved = tree && { draft, tree };
-        this.startId = undefined;
       } catch (error) {
         if (!(error instanceof Refused && error.code === ResultCode.VALIDATION_FAILED)) throw error;
         if (draft === this.draft) this.refusals = refusalsIn(error, file);
         throw new Error("The robot refuses to save it");
       }
     });
+  };
 
-  readonly start = () =>
-    this.during(async () => {
-      if (!this.saved) return;
-      this.startId ??= newId();
-      const { libraryId } = this.saved.tree;
-      try {
-        await send(
-          this.robot,
-          StartMissionRequestSchema,
-          StartMissionReplySchema,
-          { libraryId },
-          this.startId,
-          readWaitsSeconds,
-        );
-        this.startId = undefined;
-      } catch (error) {
-        if (error instanceof Refused) this.startId = undefined;
-        throw error;
-      }
-    });
+  readonly start = async () => {
+    if (!this.saved || !this.isSaved) return false;
+    const { libraryId } = this.saved.tree;
+    return this.during("start", () => [this.around().control, this.around().mission], () =>
+      send(this.robot, StartMissionRequestSchema, StartMissionReplySchema, { libraryId }, newId(), readWaitsSeconds),
+    );
+  };
 
   private change(next: Draft, field?: string) {
     if (!field || field !== this.typedIn) this.past = [...this.past, this.draft].slice(-draftsKept);
@@ -186,7 +176,7 @@ export class Builder {
     if (this.isAsking) return;
     this.isAsking = true;
     const { draft } = this;
-    const file = toFile(draft, this.manifests, this.vehicleKeys());
+    const file = toFile(draft, this.manifests, this.around().keys);
     let refusals = brokenPorts(draft);
     let trouble = "";
     try {
@@ -203,19 +193,20 @@ export class Builder {
     this.drawn();
   }
 
-  private async during(work: () => Promise<void>) {
-    if (this.isBusy) return false;
-    this.isBusy = true;
-    this.trouble = "";
+  private async during(what: "save" | "start", about: () => readonly unknown[], work: () => Promise<unknown>) {
+    if (this.busyWith) return false;
+    this.busyWith = what;
+    this.said = () => "";
+    const before = about();
     this.drawn();
     try {
       await work();
       return true;
     } catch (error) {
-      this.trouble = reason(error);
+      this.said = whileSame(reason(error), about, before);
       return false;
     } finally {
-      this.isBusy = false;
+      this.busyWith = "";
       this.drawn();
     }
   }

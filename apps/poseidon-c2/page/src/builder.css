@@ -1,9 +1,15 @@
 .builder {
   container-type: inline-size;
 }
+.control {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--rule);
+}
+.builder > header {
+  padding: 8px 16px;
+}
 .builder > header,
 .control form {
-  padding: 8px 16px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -17,6 +23,7 @@
 }
 .builder input,
 .control input {
+  max-width: 100%;
   min-height: 32px;
   padding: 2px 8px;
   font: inherit;
