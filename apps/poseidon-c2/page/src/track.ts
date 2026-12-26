@@ -57,8 +57,9 @@ export class Track {
     return isOnMap(then) ? [place, then] : [];
   }
 
-  since(time: number): Place[][] {
-    return this.legs.map((leg) => leg.filter(({ at }) => at >= time).map(({ place }) => place)).filter((leg) => leg.length > 0);
+  history(ms: number): Place[][] {
+    const from = this.placedAt - ms;
+    return this.legs.map((leg) => leg.filter(({ at }) => at >= from).map(({ place }) => place)).filter((leg) => leg.length > 0);
   }
 
   cut() {

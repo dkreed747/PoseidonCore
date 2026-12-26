@@ -761,7 +761,7 @@ test("a robot is where its first telemetry with a latitude and a longitude says,
 
 test("a robot that loses its position, goes silent, restarts or does not answer begins a new line, from where it is found", async () => {
   giveItPlaces();
-  const legs = () => robot.track.since(-Infinity).map((leg) => leg.map(([longitude]) => longitude));
+  const legs = () => robot.track.history(Infinity).map((leg) => leg.map(([longitude]) => longitude));
   await hearPlaces({ "example.here": place(50, 1) });
   await hearPlaces({ "example.here": undefined });
   expect(robot.track.place).toEqual([1, 50]);

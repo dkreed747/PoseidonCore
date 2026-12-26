@@ -1,5 +1,5 @@
 import "@fontsource-variable/inter";
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Drawn } from "./drawn";
 import { MissionState } from "./generated/poseidon/triton/v1/triton_pb";
@@ -62,6 +62,11 @@ function ThemeButton() {
 function Page() {
   const { robots, connected } = useRobots();
   const [isSetting, setIsSetting] = useState(false);
+  const settingsButton = useRef<HTMLButtonElement>(null);
+  const closeSettings = () => {
+    setIsSetting(false);
+    settingsButton.current?.focus();
+  };
   const [choice, setChoice] = useState<Choice>({ id: robotInAddress, showOnMap: true });
   const chosenId = choice.id;
   const choose = (next: Choice) => {
@@ -81,11 +86,11 @@ function Page() {
         <img src="/icon.svg" alt="" />
         <h1>Poseidon C2</h1>
         <div className="tools">
-          <SettingsButton isOpen={isSetting} toggle={() => setIsSetting(!isSetting)} />
+          <SettingsButton ref={settingsButton} isOpen={isSetting} toggle={() => setIsSetting(!isSetting)} />
           <ThemeButton />
         </div>
       </header>
-      {isSetting && <Settings />}
+      {isSetting && <Settings close={closeSettings} />}
       <nav aria-label="Robots">
         {robots.map((robot) => (
           <button

@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { type Place, Track } from "./track";
 
-const line = (track: Track) => track.since(-Infinity);
+const line = (track: Track) => track.history(Infinity);
 const drive = (track: Track, ...places: Place[]) => places.forEach((place, i) => track.add(place, i, i));
 
 test("a track has every place once, in one line", () => {
@@ -131,11 +131,13 @@ test("a course that leads off the map near a pole is not drawn", () => {
   expect(track.ahead(3 * 3_600_000)).toEqual([]);
 });
 
-test("a history of the last seconds leaves out what is older, and lines that ended before", () => {
+test("a history counts back from the last place, so a lost robot keeps its way", () => {
   const track = new Track();
   drive(track, [1, 50], [2, 50]);
   track.cut();
-  for (const at of [10, 11, 12]) track.add([at, 50], at, at);
-  expect(track.since(11)).toEqual([[[11, 50], [12, 50]]]);
-  expect(track.since(13)).toEqual([]);
+  for (const at of [10, 11, 12]) track.add([at, 50], at, at + 3);
+  expect(track.history(1)).toEqual([[[11, 50], [12, 50]]]);
+  expect(track.history(2)).toEqual([[[10, 50], [11, 50], [12, 50]]]);
+  track.add([12, 50], 12, 20_000);
+  expect(track.history(1)).toEqual([[[11, 50], [12, 50]]]);
 });

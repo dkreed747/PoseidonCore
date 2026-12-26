@@ -23,12 +23,14 @@
 }
 .setting {
   display: flex;
-  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 6px 16px;
   padding: 8px 0;
   border-bottom: 1px solid var(--rule);
+}
+.setting .choice {
+  flex: none;
 }
 .setting span {
   display: grid;
@@ -54,7 +56,17 @@
     width: auto;
     max-height: 25dvh;
   }
+  .settings-menu:has(+ nav .alarmed) {
+    max-height: calc(25dvh - 60px);
+  }
   .settings-menu + nav {
+    max-height: 92px;
+  }
+  .settings-menu + nav:not(:has(.alarmed)),
+  .settings-menu + nav button:not(.alarmed) {
     display: none;
+  }
+  .setting {
+    flex-wrap: wrap;
   }
 }

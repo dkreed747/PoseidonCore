@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { loadCoast } from "./coast";
 import { dotSize, lineUp, type Side, sideFor } from "./labels";
 import "./map.css";
-import { courseLine, courseMs, headingLine, historyLine, historyMs } from "./map-settings";
+import { courseLine, courseMs, headingLine, historyLine, historyMs, linesOff } from "./map-settings";
 import { useSetting } from "./setting";
 import { theme } from "./theme";
 import { age, inDegrees } from "./value";
@@ -152,7 +152,7 @@ class Mark {
     this.pointer.hidden = heading === undefined;
     this.pointerMarker.setLngLat(place).setRotation(((heading ?? 0) * 180) / Math.PI);
     this.chart.getSource<GeoJSONSource>(this.courseId)?.setData(lines(motion ? [track.ahead(courseMs())] : []));
-    const history = track.since(now - historyMs());
+    const history = track.history(historyMs());
     const version = `${track.changes} ${history.flat().length}`;
     if (this.drawn === version) return;
     this.drawn = version;
@@ -241,6 +241,7 @@ export function MapView(props: { robots: Robot[]; choice: Choice; choose: (choic
       <p>
         {chosen?.summary && !place && <strong>{chosen.name || chosen.id} has given no position. </strong>}
         {place && !isOnMap(place) && <strong>{chosen.name || chosen.id} is nearer to the pole than this map goes. </strong>}
+        {linesOff()}
         {coastNotes[coast]}
       </p>
     </section>
