@@ -652,6 +652,15 @@ test("a mission is saved and started only on a robot that is heard, by who holds
   expect(enabled()).toEqual(["Save"]);
   await robot.builder.save();
   expect(enabled()).toEqual(["Start on auv1"]);
+  let answer = (_: Response) => {};
+  answers["execution/stop"] = () => new Promise((resolve) => (answer = resolve));
+  const stopping = robot.stop();
+  expect(enabled()).toEqual([]);
+  await robot.startBuilt();
+  expect(asked.map(({ operation }) => operation)).not.toContain("execution/start");
+  answer(reply(StopMissionReplySchema, {})());
+  await stopping;
+  expect(enabled()).toEqual(["Start on auv1"]);
   hearSummary({ holder: "lead" });
   expect(enabled()).toEqual([]);
   hearSummary({ holder: "station-1" });

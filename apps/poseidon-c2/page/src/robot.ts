@@ -115,6 +115,7 @@ export class Robot {
       control: this.control,
       mission: `${this.boot.number} ${state} ${libraryId} ${fallbackActive}`,
       stops: this.stops,
+      isStopping: this.stopping === "sent",
     };
   }
 

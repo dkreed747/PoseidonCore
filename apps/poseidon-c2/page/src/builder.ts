@@ -18,7 +18,7 @@ import type { Manifests } from "./value";
 const checkAfterMs = 300;
 const draftsKept = 100;
 
-export type Around = { keys: ReadonlySet<string>; control: string; mission: string; stops: number };
+export type Around = { keys: ReadonlySet<string>; control: string; mission: string; stops: number; isStopping: boolean };
 export type Piece = { type: string } | { id: number };
 
 export const nodeOf = (refusal: string) => refusal.match(/^node (\d+)/)?.[1];
@@ -139,7 +139,7 @@ export class Builder {
   };
 
   readonly start = async () => {
-    if (!this.saved || !this.isSaved) return false;
+    if (!this.saved || !this.isSaved || this.around().isStopping) return false;
     const { tree } = this.saved;
     const { stops } = this.around();
     const about = () => [this.around().control, this.around().mission, this.around().stops];

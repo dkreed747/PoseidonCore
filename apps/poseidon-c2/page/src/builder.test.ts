@@ -45,7 +45,7 @@ beforeEach(() => {
   });
   vi.stubGlobal("navigator", { locks: { request: (_: string, work: () => unknown) => work() } });
   me.name = "station-1";
-  around = { keys: new Set(), control: "station-1", mission: "running", stops: 0 };
+  around = { keys: new Set(), control: "station-1", mission: "running", stops: 0, isStopping: false };
   builder = new Builder("some-id", () => around, () => {});
   builder.learn(
     new Map([

@@ -189,7 +189,7 @@ export function BuilderView({ robot }: { robot: Robot }) {
         <button disabled={cannot || !root || isSaved} onClick={() => void builder.save()}>
           {busyWith === "save" ? "Saving" : "Save"}
         </button>
-        <button disabled={cannot || !isSaved} onClick={() => void robot.startBuilt()}>
+        <button disabled={cannot || !isSaved || robot.stopping === "sent"} onClick={() => void robot.startBuilt()}>
           {busyWith === "start" ? "Starting" : `Start on ${robot.name}`}
         </button>
         <button onClick={robot.backToNow}>Back to now</button>
