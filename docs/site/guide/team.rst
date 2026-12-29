@@ -147,7 +147,8 @@ Fly the three of them, a Core each. It takes about three minutes, and draws ``de
 .. code-block:: sh
 
    export DEMO_UID=$(id -u)
-   docker compose -f demo/compose.yaml run --rm --build scout-and-tag
+   CORE=poseidon-core docker compose -f demo/compose.yaml build
+   docker compose -f demo/compose.yaml run --rm scout-and-tag
 
 The same missions fly in HoloOcean with ``demo/scout-and-tag/holoocean/fly.sh``. Only the platform files differ.
 

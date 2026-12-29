@@ -112,7 +112,8 @@ export DEMO_UID
 poseidon get first > flown.yaml
 mkdir -p "$POSEIDON/demo/out"
 cp flown.yaml track.csv "$POSEIDON/demo/out/"
-docker compose -f "$POSEIDON/demo/compose.yaml" run --build --rm --entrypoint python3 demo \
+CORE=poseidon-core docker compose -f "$POSEIDON/demo/compose.yaml" build
+docker compose -f "$POSEIDON/demo/compose.yaml" run --rm --entrypoint python3 demo \
   plot.py out/flown.yaml out/track.csv out/flown.png platform.yaml
 # docs: end plot
 

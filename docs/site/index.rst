@@ -18,12 +18,14 @@ See it fly
 
 .. include:: /clone.inc
 
-Then one command flies the demo and draws the picture above, in ``demo/out/track.png``:
+Then make the demo's image, which is the Core's plus what draws a track, and fly the demo. It draws the picture
+above, in ``demo/out/track.png``:
 
-.. literalinclude:: ../../README.md
-   :language: sh
-   :start-at: # If you are not user 1000
-   :end-before: ```
+.. code-block:: sh
+
+   export DEMO_UID=$(id -u)
+   CORE=poseidon-core docker compose -f demo/compose.yaml build
+   docker compose -f demo/compose.yaml up
 
 It prints ``mission succeeded``. The mission is ``demo/mission.yaml``, with two subtrees from
 ``demo/trees/``. So far Poseidon has flown in simulators only.

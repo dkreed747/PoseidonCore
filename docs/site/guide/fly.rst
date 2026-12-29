@@ -93,8 +93,8 @@ It says                                              Do
                                                      one
 ``no Core answers at tcp/poseidon-core:7447``        Often the Core refused to start, for a setting or a plugin.
                                                      Read its log with the command above
-``built for Forge ABI <n>, this Core is <m>``        The plugin and the Core are of two versions. Build both
-                                                     images again, then the plugin
+``built for Forge ABI <n>, this Core is <m>``        The plugin and the Core are of two versions. Take or build
+                                                     both images of one version, then build the plugin
 ``node 'Shuffle' is a composite``                    Only the Core has nodes with several children. Make it a
                                                      subtree of those, or a decorator over one
 ``node 'MoveCable' is already registered``           Another plugin has that name, and the line says which.

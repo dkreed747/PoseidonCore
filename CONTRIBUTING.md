@@ -89,6 +89,8 @@ says yes before step 1 merges, as a public image cannot be taken back.
 2. Tag that merge as `v<VERSION>`, and push the tag. A tag cannot move: a mistake is a new version.
 3. Actions, "Release images", Run workflow, from the tag. The maintainer approves the run. It tests and
    publishes `poseidon-core` and `poseidon-workbench`. A run that stopped halfway can run again.
-4. Look at both packages: they must be public. Follow the plugin guide with them, from a new clone.
-5. Actions, "Publish docs", Run workflow, on main.
+4. Look at both packages: they must be public. One that is private is made public by the maintainer, in its
+   Package settings, Danger Zone, Change visibility. Then follow the plugin guide with them, from a new clone.
+5. Actions, "Publish docs", Run workflow, on main. It publishes main and not the tag, so no other PR merges
+   between step 1 and this one.
 6. A GitHub release from the tag, with the changelog's section as its text.
