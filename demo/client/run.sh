@@ -1,16 +1,15 @@
 #!/bin/sh
-# Follows the client page of the docs site, from an empty folder to a mission flown and one stopped.
-# The site shows the marked parts, and CI runs the file.
 # shellcheck disable=SC1091  # the virtual environment is made below
 set -eux
 cd "$(dirname "$0")/../.."
 
 trap 'docker compose -f "$POSEIDON/deploy/compose.yaml" down
   rm -f "$POSEIDON/deploy/trees/first.yaml"' EXIT
+docker compose -f deploy/compose.yaml build
 # docs: serve
 export POSEIDON="$PWD"  # the clone. Set it again in a new terminal
 cp demo/guide/first.yaml deploy/trees/
-docker compose -f "$POSEIDON/deploy/compose.yaml" up --build --detach poseidon-core
+docker compose -f "$POSEIDON/deploy/compose.yaml" up --detach poseidon-core
 docker compose -f "$POSEIDON/deploy/compose.yaml" run --rm poseidon trees
 # docs: end serve
 
@@ -29,7 +28,6 @@ python -m grpc_tools.protoc -I "$POSEIDON/libs/triton/proto" --python_out=. \
   poseidon/triton/v1/triton.proto
 # docs: end generate
 
-# What the reader pastes.
 cp "$POSEIDON/demo/client/client.py" .
 
 # docs: missions
@@ -43,12 +41,10 @@ python client.py start first
 # docs: end start
 exec >&3
 cat flight.txt
-# It printed what the page shows, but for what differs from Core to Core.
 known() { sed 's/library_id: [0-9]*/library_id: 1/; s/version .*//' "$1"; }
 known "$POSEIDON/demo/client/flight.txt" > expected.txt
 known flight.txt | diff expected.txt -
 
-# A second flight, stopped from another process: `start` prints that, and exits 1.
 python client.py start first > flight.txt &
 sleep 5
 # docs: stop

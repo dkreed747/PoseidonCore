@@ -23,7 +23,7 @@ Fly it
 
 .. include:: /clone.inc
 
-In the clone's root, build the demo's image:
+In the clone's root, add to it what draws a track:
 
 .. code-block:: sh
 

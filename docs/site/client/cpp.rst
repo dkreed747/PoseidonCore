@@ -11,8 +11,9 @@ Serve a Core
 
 .. include:: /clone.inc
 
-From the clone's root, start a Core with two missions in its library, and build the workbench image, which
-has a compiler, Zenoh and Protobuf:
+.. include:: /workbench.inc
+
+It has Zenoh and Protobuf too. From the clone's root, start a Core with two missions in its library:
 
 .. literalinclude:: ../../../demo/client/cpp/run.sh
    :language: sh

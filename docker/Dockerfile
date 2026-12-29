@@ -5,6 +5,7 @@
 ARG UBUNTU=26.04
 ARG ZENOH=1.10.2
 ARG RUFF=0.17.7
+ARG CORE=runtime
 
 # Compiler, clang's linters and third-party libraries. No Poseidon code.
 FROM ubuntu:${UBUNTU} AS compiler
@@ -131,7 +132,7 @@ USER ubuntu
 ENTRYPOINT ["poseidon-core"]
 
 # The runtime plus what draws a track. demo/compose.yaml mounts a mission at /demo and flies it.
-FROM runtime AS demo
+FROM ${CORE} AS demo
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends python3-matplotlib python3-yaml \
     && rm -rf /var/lib/apt/lists/*

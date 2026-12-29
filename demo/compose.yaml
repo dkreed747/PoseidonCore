@@ -5,6 +5,8 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
       target: demo
+      args:
+        CORE: ${CORE:-runtime}
     user: "${DEMO_UID:-1000}"
     volumes:
       - .:/demo
