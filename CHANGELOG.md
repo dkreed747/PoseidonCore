@@ -2,11 +2,14 @@
 
 What each release does, and what it breaks.
 
-## Unreleased: 0.9.0, planned for Dec 31, 2026
+## 0.9.0, Dec 31, 2026
 
 The first release. One robot flies a mission from start to end, and robots of a team begin to share what
 they know. It is for simulators and for trying Poseidon out. It has never flown a real vehicle, and comes
 with no adapter for a real autopilot.
+
+To start: [A first mission](https://dkreed747.github.io/PoseidonCore/guide/mission.html). The images are
+`ghcr.io/dkreed747/poseidon-core:0.9.0`, and `ghcr.io/dkreed747/poseidon-workbench:0.9.0` to build plugins in.
 
 ### What works
 

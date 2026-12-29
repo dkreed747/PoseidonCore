@@ -1,4 +1,4 @@
-Core auv1, version 0.1.0
+Core auv1, version 0.9.0
 OUTCOME_APPLIED
 status: NODE_STATUS_RUNNING node: "1"
 status: NODE_STATUS_RUNNING node: "2"
