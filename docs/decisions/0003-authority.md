@@ -18,7 +18,7 @@ stateDiagram-v2
 
 | # | Call | Decision |
 | --- | --- | --- |
-| 1 | Identity | **D** A principal is a name with a role, listed in an authority file on the vehicle. Unsigned. The wire reserves a credential field, so signing later changes how a name is proven, not what it may do |
+| 1 | Identity | **D** A principal is a name with a role, listed in an authority file on the vehicle, and proven by a secret: "How a name is proven". At first nothing proved it |
 | 2 | Losing control | **D** The holder renews a lease. Lapsed: any operator may take, or only those that a `succession` names (S2). Dec 22, revises "the succession list may take". A higher role may take at any time |
 | 3 | Stop | Accepted from anyone, listed or not, always |
 | 4 | Unlisted client | Reads and stops only |
@@ -41,6 +41,36 @@ succession: [station-2]   # once the lease has lapsed, no other operator may tak
 
 A `number` is needed only by a robot with links, as other robots know an operator by it: ADR 0019, "Who holds control of a robot".
 
+## How a name is proven
+
+Dec 25, 2026 (#667, out of #56). **D** Dec 25: each name has a secret, before 1.0.0. **D** Jan 2, 2027: N1, N7, and that C2 forgets a secret when its tab closes. The rest are defaults.
+
+```mermaid
+sequenceDiagram
+  participant C as Client, has the secret
+  participant R as Core, has the key
+  C->>R: catalog/identity, as lead
+  R-->>C: who I am, and a challenge
+  C->>R: execution/start, the challenge, signed
+  R-->>C: OK
+```
+
+| # | Call | Decision | Instead of |
+| --- | --- | --- | --- |
+| N1 | What the file holds | **D** A public `key`. The client has the secret (Ed25519). `poseidon key` makes both. A secret starts with `secret-`, so one that is pasted as a `key` is refused, and not committed unseen | The secret itself. Whoever reads the file of one robot then commands all that list the name, and the file cannot be committed |
+| N2 | What is signed | The key the request is sent to, which has the Core's ID and the operation, a zero byte, and the request as serialized. The proof is appended as a second header, which a Protobuf parser merges into the first. So no language needs a canonical form | A proof over chosen fields, where one that is forgotten can be changed. An attachment, which the page of C2 and the mesh would have to carry |
+| N3 | Why an old request does not work | The Core makes a random challenge every 30 s, takes one for a minute at most, and hears each proof once, whatever the operation. A copy of a renewal first kept a silent holder in control. The same bytes again get the first reply, a refusal too, as a client sends them when a reply is lost. A restart makes a new one | The time of day, as clocks differ. A counter, which a client would have to keep, and which two processes with one name would share |
+| N4 | How a client gets it | In the header of any reply, when the request had another. The CLI asks for the identity first, so it costs no round trip | An operation of its own |
+| N5 | Without a proof | A command and `authority/renew` get `UNPROVEN`. A read works and renews no lease. A stop works and its event names nobody | A refused read, which row 4 does not want |
+| N6 | Two headers in one request | The name is checked again after parsing. The first header alone named the signer, and a second one inside the signed bytes made an operator the supervisor | |
+| N7 | A name that may command, by its role or by `act` or `act_alone`, without a key | **D** The Core does not start, unless the file says `trust_names: true`. The demos do | To believe the name in silence |
+| N8 | A secret the CLI cannot read, or not sign with | A stop goes out all the same, without a proof. The first version sent none, and the second none where OpenSSL refuses Ed25519. So OpenSSL makes no random number either: a stop needs one for its request ID | |
+| N9 | What it costs | 86 bytes for each request, 0.07 ms to sign and 0.09 ms to check, once as it arrives and not on the tick. 1 MiB: 3 ms and 1.4 ms | |
+| N10 | Over a slow link | A start with this signature takes six sound frames, and with a code of 8 bytes one. So commands through other robots get a short proof of their own, with #191 | |
+
+Not covered: replies are not proven, nothing is encrypted (#665 over Zenoh, #666 over sound), and a request
+held back on its way works for up to a minute.
+
 ## Rights for each operation
 
 **D**, Dec 23 and 25, 2026 (#456). "Two roles are not enough to say who may edit against who may start" came true with the Poseidon agent, a program that may save a mission but not fly it unasked.
@@ -49,8 +79,8 @@ A `number` is needed only by a robot with links, as other robots know an operato
 lease_seconds: 10
 alone_after_seconds: 120
 principals:
-  - { name: station-1, role: operator }
-  - { name: planner, role: observer, act: [library/save], act_alone: [execution/start] }
+  - { name: station-1, role: operator, key: 1f8a... }
+  - { name: planner, role: observer, key: 77c2..., act: [library/save], act_alone: [execution/start] }
 ```
 
 | # | Question | Decision | Instead of |
@@ -74,7 +104,7 @@ Triton: a principal name replaces the random client ID, `authority/renew`, lease
 
 ## Revisit when
 
-- A link is shared with someone who should not command: build signing (credential checked offline against a trust root).
+- Names change often enough that a new file and a restart on every robot is a burden: a credential checked offline against a trust root.
 - A right must hold for one mission or one robot only, not for the operation as a whole.
 
 ## Small calls, confirmed by Devon on Dec 22, 2026

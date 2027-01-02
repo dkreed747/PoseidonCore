@@ -236,9 +236,12 @@ RenewControlRequest on authority/renew
 RenewControlRequest reply_max 512
 RenewControlRequest request_max 256
 RenewControlRequest.header = 1 RequestHeader
+ReplyHeader.challenge = 3 bytes
 ReplyHeader.code = 1 ResultCode
 ReplyHeader.message = 2 string
+RequestHeader.challenge = 5 bytes
 RequestHeader.principal = 4 string
+RequestHeader.proof = 6 bytes
 RequestHeader.request_id = 2 bytes
 ResultCode.RESULT_CODE_ALREADY_EXISTS = 3
 ResultCode.RESULT_CODE_BUSY = 6
@@ -251,6 +254,7 @@ ResultCode.RESULT_CODE_PERMISSION_DENIED = 11
 ResultCode.RESULT_CODE_PROPOSAL_PENDING = 12
 ResultCode.RESULT_CODE_STALE_REVISION = 4
 ResultCode.RESULT_CODE_STOPPED = 13
+ResultCode.RESULT_CODE_UNPROVEN = 14
 ResultCode.RESULT_CODE_UNSUPPORTED = 9
 ResultCode.RESULT_CODE_VALIDATION_FAILED = 5
 ResultCode.RESULT_CODE_WRONG_KIND = 8

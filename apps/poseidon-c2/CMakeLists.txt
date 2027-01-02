@@ -18,7 +18,7 @@ file(WRITE ${site}/second.json5
 file(WRITE ${site}/second.yaml
   "core: { id: 6b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv2 }\n")
 file(WRITE ${site}/authority.yaml
-  "lease_seconds: 600\nprincipals: [{ name: station-a, role: operator }]\n")
+  "lease_seconds: 600\ntrust_names: true\nprincipals: [{ name: station-a, role: operator }]\n")
 file(WRITE ${site}/trees/far.yaml
   "poseidon: 1\ntree: far\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 900, east: 0 }, level: { depth: 0 } } }\n")
 file(WRITE ${site}/page/index.html "the page\n")

@@ -97,7 +97,7 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 
 | Question | Taken | The other way |
 | --- | --- | --- |
-| Who can open the page (ADR 0022, row 5) | Only the machine it runs on, until names are proven (#56) | Anyone on the network, who then commands the robots |
+| Who can open the page (ADR 0022, row 5) | Only the machine it runs on: it has no names yet, and a browser signs only on localhost or over HTTPS | Anyone on the network, who then commands the robots |
 | Where it is | http://localhost:8600 | Another port |
 | Whether `deploy/compose.yaml` always serves it | Yes, beside the Core | Behind a profile, as the second Core is |
 | How often the page reads every value of every robot | Twice a second (ADR 0022, row 2g) | Less, for a slow link, or only the robot that is shown |

@@ -15,9 +15,16 @@ add_library(Poseidon::triton_values ALIAS triton_values)
 target_include_directories(triton_values PUBLIC include)
 target_link_libraries(triton_values PUBLIC Poseidon::triton Poseidon::forge)
 
-add_executable(triton_tests tests/record_test.cpp tests/triton_test.cpp tests/values_test.cpp)
+find_package(OpenSSL REQUIRED)
+add_library(triton_proof STATIC src/proof.cpp)
+add_library(Poseidon::triton_proof ALIAS triton_proof)
+target_include_directories(triton_proof PUBLIC include)
+target_link_libraries(triton_proof PRIVATE OpenSSL::Crypto)
+
+add_executable(triton_tests tests/proof_test.cpp tests/record_test.cpp tests/triton_test.cpp tests/values_test.cpp)
 target_compile_definitions(triton_tests PRIVATE
   API_RECORD="${CMAKE_CURRENT_SOURCE_DIR}/tests/api_record.txt"
   API_NOW="${CMAKE_CURRENT_BINARY_DIR}/api_now.txt")
-target_link_libraries(triton_tests PRIVATE Poseidon::triton_values GTest::gtest_main)
+target_link_libraries(triton_tests PRIVATE Poseidon::triton_values Poseidon::triton_proof
+  GTest::gtest_main)
 gtest_discover_tests(triton_tests)

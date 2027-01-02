@@ -10,6 +10,7 @@
 #include "poseidon/core/api/commands.hpp"
 #include "poseidon/core/yaml.hpp"
 #include "poseidon/triton/principal.hpp"
+#include "poseidon/triton/proof.hpp"
 #include "poseidon/value.hpp"
 
 namespace poseidon {
@@ -19,17 +20,20 @@ struct Listed {
   std::string name;
   std::string role;
   std::optional<std::int64_t> number;
+  std::optional<std::string> key;
   std::vector<std::string> act;
   std::vector<std::string> act_alone;
 };
-POSEIDON_STRUCT(Listed, "authority.Principal", name, role, number, act, act_alone)
+POSEIDON_STRUCT(Listed, "authority.Principal", name, role, number, key, act, act_alone)
 struct File {
   double lease_seconds = Roster{}.lease_seconds;
   std::optional<double> alone_after_seconds;
   std::vector<Listed> principals;
   std::optional<std::vector<std::string>> succession;
+  bool trust_names = false;
 };
-POSEIDON_STRUCT(File, "authority.File", lease_seconds, alone_after_seconds, principals, succession)
+POSEIDON_STRUCT(File, "authority.File", lease_seconds, alone_after_seconds, principals, succession,
+                trust_names)
 
 }  // namespace authority
 
@@ -45,8 +49,8 @@ constexpr std::array<std::pair<std::string_view, Role>, 3> kRoles{
     {{"observer", Role::Observer}, {"operator", Role::Operator}, {"supervisor", Role::Supervisor}}};
 
 constexpr std::string_view kExample =
-    ". A principal is written `- { name: station-1, role: operator }`, under `principals:`. "
-    "Quote a name that is a number";
+    ". A principal is written `- { name: station-1, role: operator, key: ... }`, under "
+    "`principals:`. Quote a name that is a number";
 
 constexpr std::string_view kAsker = "the principal of the request";
 
@@ -59,6 +63,29 @@ bool succeeds(const Roster& roster, std::string_view name) {
   return role == Role::Supervisor ||
          (role == Role::Operator &&
           (!roster.succession || std::ranges::contains(*roster.succession, name)));
+}
+
+std::string unprovable(const Roster& roster) {
+  if (roster.trust_names) {
+    return roster.keys.empty()
+               ? std::string{}
+               : std::format(
+                     "says trust_names and gives '{}' a key, which nobody would then have to prove",
+                     roster.keys.begin()->first);
+  }
+  const auto names = std::views::keys(roster.principals);
+  const auto keyless = std::ranges::find_if(names, [&roster](const std::string& name) {
+    return (role_in(roster, name) >= Role::Operator || roster.rights.contains(name)) &&
+           !roster.keys.contains(name);
+  });
+  if (keyless == names.end()) {
+    return {};
+  }
+  return std::format(
+      "lists '{}' without a key, so nobody could prove that name. `poseidon key` makes one. Or "
+      "write "
+      "`trust_names: true`, and whoever reaches this Core commands it under any name",
+      *keyless);
 }
 
 std::string joined(const auto& words) {
@@ -105,7 +132,7 @@ std::string wrong_wait(const Roster& roster) {
 }
 
 std::string enter(Roster& roster, const authority::Listed& listed) {
-  const auto& [name, role, number, act, act_alone] = listed;
+  const auto& [name, role, number, key, act, act_alone] = listed;
   if (!triton::is_principal(name)) {
     return std::format("names a principal '{}': a name is {}", name, triton::kPrincipalRule);
   }
@@ -122,6 +149,18 @@ std::string enter(Roster& roster, const authority::Listed& listed) {
   }
   if (!act.empty() || !act_alone.empty()) {
     roster.rights.emplace(name, Rights{.act = act, .act_alone = act_alone});
+  }
+  if (key) {
+    const auto bytes = triton::key_from(*key);
+    if (!bytes) {
+      return std::format("gives '{}' a key that is not {}", name, triton::kKeyRule);
+    }
+    const auto same =
+        std::ranges::find(roster.keys, *bytes, &decltype(roster.keys)::value_type::second);
+    if (same != roster.keys.end()) {
+      return std::format("gives '{}' and '{}' the same key", same->first, name);
+    }
+    roster.keys.emplace(name, *bytes);
   }
   if (!number) {
     return {};
@@ -145,6 +184,7 @@ std::string fill(Roster& roster, File file) {
   }
   roster.lease_seconds = file.lease_seconds;
   roster.alone_after_seconds = file.alone_after_seconds;
+  roster.trust_names = file.trust_names;
   for (const authority::Listed& listed : file.principals) {
     if (std::string wrong = enter(roster, listed); !wrong.empty()) {
       return wrong;
@@ -172,6 +212,9 @@ std::string fill(Roster& roster, File file) {
           "supervisor",
           *stray);
     }
+  }
+  if (std::string why = unprovable(roster); !why.empty()) {
+    return why;
   }
   roster.succession = std::move(file.succession);
   const auto follows = [&roster](const std::string& name) { return succeeds(roster, name); };

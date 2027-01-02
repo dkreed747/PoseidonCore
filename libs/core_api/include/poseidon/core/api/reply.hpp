@@ -31,6 +31,6 @@ std::string bytes_within_limit(const google::protobuf::Message& reply,
                                const msg::Operation& operation);
 
 constexpr std::size_t kHeaderMax = 256;
-std::string sender_in(std::span<const std::uint8_t> start);
+msg::RequestHeader header_in(std::span<const std::uint8_t> start);
 
 }  // namespace poseidon::api

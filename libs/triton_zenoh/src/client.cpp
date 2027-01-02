@@ -4,15 +4,17 @@
 #include <cstdlib>
 #include <format>
 #include <memory>
-#include <random>
 #include <thread>
 #include <variant>
+
+#include "poseidon/triton/proof.hpp"
 
 namespace poseidon::triton {
 namespace {
 using namespace std::chrono_literals;
 
 constexpr int kRetries = 3;
+const std::string kEveryone = "poseidon/*/v1/catalog/identity";
 
 zenoh::Session open() {
   zenoh::init_log_from_env_or("off");
@@ -32,14 +34,8 @@ zenoh::Session open() {
   }
 }
 
-std::string random_id() {
-  std::random_device device;
-  std::string bytes(16, '\0');
-  for (char& byte : bytes) {
-    byte = static_cast<char>(device());
-  }
-  return bytes;
-}
+std::string core_of(const std::string& key) { return key.substr(0, key.find("/v1/")); }
+
 }  // namespace
 
 std::string uuid_text(const std::string& bytes) {
@@ -77,12 +73,26 @@ std::string no_core_answers() {
                      where.empty() ? "" : " at ", where);
 }
 
-Client::Client(std::string principal) : session_{open()}, principal_{std::move(principal)} {}
+Client::Client(std::string principal, std::string secret)
+    : session_{open()}, principal_{std::move(principal)}, secret_{std::move(secret)} {}
 
-v1::RequestHeader Client::header() const {
+void Client::learn(const std::string& key, const v1::ReplyHeader& header) const {
+  if (!header.challenge().empty()) {
+    challenges_[core_of(key)] = header.challenge();
+  }
+}
+
+std::string Client::with_proof(const std::string& key, std::string request) const {
+  return secret_.empty() ? std::move(request) : proven(key, std::move(request), secret_);
+}
+
+v1::RequestHeader Client::header(const std::string& key) const {
   v1::RequestHeader header;
+  if (!secret_.empty()) {
+    header.set_challenge(challenges_[core_of(key)]);
+  }
   header.set_principal(principal_);
-  header.set_request_id(random_id());
+  header.set_request_id(random_bytes(16));
   return header;
 }
 
@@ -141,8 +151,6 @@ std::string Client::ask(const std::string& key, const std::string& payload,
 }
 
 std::vector<v1::GetIdentityReply> Client::cores(const std::string& wanted) const {
-  v1::GetIdentityRequest request;
-  *request.mutable_header() = header();
   std::vector<v1::GetIdentityReply> found;
   const auto here = [&found, &wanted] {
     return std::ranges::any_of(found, [&wanted](const v1::GetIdentityReply& core) {
@@ -154,10 +162,11 @@ std::vector<v1::GetIdentityReply> Client::cores(const std::string& wanted) const
   while (!here() && std::chrono::steady_clock::now() < until) {
     found.clear();
     for (const Answer& answer :
-         get("poseidon/*/v1/catalog/identity", request.SerializeAsString(), kEdit, true)) {
+         get(kEveryone, sealed(kEveryone, v1::GetIdentityRequest{}), kEdit, true)) {
       v1::GetIdentityReply core;
       if (answer.ok && core.ParseFromString(answer.payload) &&
           core.header().code() == v1::RESULT_CODE_OK) {
+        learn(key_prefix(core), core.header());
         found.push_back(core);
       }
     }

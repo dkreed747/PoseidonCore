@@ -26,8 +26,10 @@ struct Roster {
   std::optional<double> alone_after_seconds;
   std::map<std::string, Role, std::less<>> principals;
   std::map<std::string, std::uint8_t, std::less<>> numbers;
+  std::map<std::string, std::string, std::less<>> keys;
   std::map<std::string, Rights, std::less<>> rights;
   std::optional<std::vector<std::string>> succession;
+  bool trust_names = false;
 };
 std::expected<Roster, std::string> roster_from_yaml(std::string_view text);
 

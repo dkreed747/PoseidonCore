@@ -20,6 +20,7 @@
 #include <stop_token>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 #include <zenoh.hxx>
@@ -30,6 +31,7 @@
 #include "poseidon/core/api/exchange.hpp"
 #include "poseidon/core/api/failure.hpp"
 #include "poseidon/core/api/flight.hpp"
+#include "poseidon/core/api/proofs.hpp"
 #include "poseidon/core/api/replies.hpp"
 #include "poseidon/core/api/reply.hpp"
 #include "poseidon/core/api/trees.hpp"
@@ -177,6 +179,7 @@ struct ApiSide {
         values{nodes, about.boot()},
         flew{trees.take_up(left)},
         interrupted{trees.interrupted(flew, left_at)},
+        proofs{std::make_shared<api::Proofs>(roster.keys)},
         authority{std::move(roster), std::chrono::steady_clock::now()},
         exchange{std::move(meeting)},
         recorded{std::move(on_record)},
@@ -245,14 +248,16 @@ struct ApiSide {
   template <class Request, class Reply, class Handle>
   void declare(Exchange::Turn turn, Handle handle) {
     const std::string key = prefix + api::Call<Request, Reply>::label().key();
-    listen(key, [exchange = exchange, handle, turn, key,
+    listen(key, [exchange = exchange, proofs = proofs, handle, turn, key,
                  operation = operations.size()](const zenoh::Query& query) {
       api::Call<Request, Reply> call{query.clone(), key};
       if (!call.fits()) {
         return;
       }
       const std::size_t bytes = call.bytes();
-      std::string principal = call.principal();
+      call.check(*proofs);
+      std::string principal = call.verdict.heard();
+      const std::string next_challenge = call.verdict.next_challenge;
       if (!exchange->receive(
               {.operation = operation,
                .bytes = bytes,
@@ -263,19 +268,22 @@ struct ApiSide {
                    handle(std::move(call), stops);
                  }
                }})) {
-        api::Call<Request, Reply>{query.clone(), key}.refuse(
-            msg::RESULT_CODE_BUSY, "too many requests wait for this Core: ask again");
+        api::Call<Request, Reply> refused{query.clone(), key};
+        refused.verdict.next_challenge = next_challenge;
+        refused.refuse(msg::RESULT_CODE_BUSY, "too many requests wait for this Core: ask again");
       }
     });
   }
   void declare_stop() {
     using Stop = api::Call<msg::StopMissionRequest, msg::StopMissionReply>;
     const std::string key = prefix + Stop::label().key();
-    listen(key, [exchange = exchange, recorded = recorded, key](const zenoh::Query& query) {
+    listen(key, [exchange = exchange, recorded = recorded, proofs = proofs,
+                 key](const zenoh::Query& query) {
       Stop call{query.clone(), key};
+      call.check(*proofs);
       call.read_or_clear();
       const std::size_t bytes = call.bytes();
-      std::string principal = call.request.header().principal();
+      std::string principal = call.verdict.heard();
       if (!triton::is_principal(principal)) {
         principal.clear();
       }
@@ -297,13 +305,29 @@ struct ApiSide {
     const std::string key = prefix + Identity::label().key();
     msg::GetIdentityReply known;
     catalog->identity({}, known);
-    listen(key, [known = std::move(known), key](const zenoh::Query& query) {
+    listen(key, [known = std::move(known), proofs = proofs, key](const zenoh::Query& query) {
       Identity call{query.clone(), key};
-      if (call.fits() && call.read() && has_id(call)) {
+      if (!call.fits()) {
+        return;
+      }
+      call.check(*proofs);
+      if (call.read() && has_id(call)) {
         call.reply = known;
         call.send();
       }
     });
+  }
+
+  bool is_proven(auto& call) {
+    std::string why = call.verdict.doubt;
+    const std::string& named = call.request.header().principal();
+    if (named != call.verdict.principal && proofs->has_key(named)) {
+      why = "the request has two headers, or its header is not the first field";
+    }
+    if (!why.empty()) {
+      call.refuse(msg::RESULT_CODE_UNPROVEN, why);
+    }
+    return why.empty();
   }
 
   static bool has_id(auto& call) {
@@ -336,7 +360,8 @@ struct ApiSide {
     declare<Request, Reply>(
         Exchange::Turn::Any,
         [this, &subject, handle](api::Call<Request, Reply> call, std::uint64_t /*stops*/) {
-          if (has_id(call)) {
+          constexpr bool kRenews = std::is_same_v<Request, msg::RenewControlRequest>;
+          if (has_id(call) && (!kRenews || is_proven(call))) {
             attempt(call.reply, [&] { (subject.*handle)(call.request, call.reply); });
             call.send();
           }
@@ -350,20 +375,30 @@ struct ApiSide {
     static_assert(api::NeedControl::kHas<Request> == (from == From::Holder));
     declare<Request, Reply>(
         turn, [this, handle](api::Call<Request, Reply> call, std::uint64_t stops) {
-          if (!has_id(call)) {
+          if (!has_id(call) || !is_proven(call)) {
             return;
           }
           const std::string principal = call.request.header().principal();
           std::string asked = principal + call.request.header().request_id() + call.key;
-          if (const std::string* before = replies.find(asked)) {
+          const std::string* before = replies.find(asked);
+          if (before == nullptr && !call.verdict.is_first) {
+            before = refusals.find(call.verdict.proof);
+          }
+          if (before != nullptr) {
             call.reply.ParseFromString(*before);
             call.send();
+            return;
+          }
+          if (!call.verdict.is_first) {
+            call.refuse(msg::RESULT_CODE_UNPROVEN,
+                        "this request came before, and its answer is gone: ask anew");
             return;
           }
           if constexpr (from == From::Holder) {
             const std::string why = authority.refused(principal, caught_up(), call.label().key());
             if (!why.empty()) {
-              call.refuse(msg::RESULT_CODE_PERMISSION_DENIED, why);
+              refuse(*call.reply.mutable_header(), msg::RESULT_CODE_PERMISSION_DENIED, why);
+              conclude(std::move(asked), call);
               return;
             }
           }
@@ -385,10 +420,12 @@ struct ApiSide {
                           .taken = {}});
         });
   }
-  void conclude(std::string asked, const auto& call) {
+  void conclude(std::string asked, auto& call) {
     const msg::ResultCode code = call.reply.header().code();
     if (code == msg::RESULT_CODE_OK || code == msg::RESULT_CODE_STOPPED) {
       replies.keep(std::move(asked), call.reply.SerializeAsString());
+    } else if (!call.verdict.proof.empty()) {
+      refusals.keep(call.verdict.proof, call.reply.SerializeAsString());
     }
     call.send();
   }
@@ -567,9 +604,11 @@ struct ApiSide {
   api::Values values;
   const std::expected<std::uint32_t, std::string> flew;
   std::expected<api::Start, std::string> interrupted;
+  std::shared_ptr<api::Proofs> proofs;
   Authority authority;
   api::Handoff announced{.holder = {}, .lease = msg::LEASE_UNHELD};
   api::Replies replies;
+  api::Replies refusals;
   std::shared_ptr<Exchange> exchange;
   std::function<void()> recorded;
   std::string prefix;
