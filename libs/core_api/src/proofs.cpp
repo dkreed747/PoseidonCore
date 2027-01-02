@@ -1,22 +1,11 @@
 #include "poseidon/core/api/proofs.hpp"
 
 #include <format>
-#include <random>
 #include <utility>
 
 #include "poseidon/triton/proof.hpp"
 
 namespace poseidon::api {
-namespace {
-std::string random_bytes() {
-  std::random_device device;
-  std::string bytes(16, '\0');
-  for (char& byte : bytes) {
-    byte = static_cast<char>(device());
-  }
-  return bytes;
-}
-}  // namespace
 
 void Proofs::turn(Time now) {
   if (!newest_.bytes.empty() && now - made_ < kPeriod) {
@@ -24,7 +13,7 @@ void Proofs::turn(Time now) {
   }
   const bool last_is_too_old = now - made_ >= 2 * kPeriod;
   last_ = last_is_too_old ? Challenge{} : std::move(newest_);
-  newest_ = {.bytes = random_bytes(), .used = {}};
+  newest_ = {.bytes = triton::random_bytes(16), .used = {}};
   made_ = now;
 }
 

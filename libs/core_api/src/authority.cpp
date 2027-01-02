@@ -32,7 +32,8 @@ struct File {
   std::optional<std::vector<std::string>> succession;
   bool trust_names = false;
 };
-POSEIDON_STRUCT(File, "authority.File", lease_seconds, alone_after_seconds, principals, succession, trust_names)
+POSEIDON_STRUCT(File, "authority.File", lease_seconds, alone_after_seconds, principals, succession,
+                trust_names)
 
 }  // namespace authority
 
@@ -49,8 +50,7 @@ constexpr std::array<std::pair<std::string_view, Role>, 3> kRoles{
 
 constexpr std::string_view kExample =
     ". A principal is written `- { name: station-1, role: operator, key: ... }`, under "
-    "`principals:`. "
-    "Quote a name that is a number";
+    "`principals:`. Quote a name that is a number";
 
 constexpr std::string_view kAsker = "the principal of the request";
 
@@ -83,14 +83,14 @@ std::string unprovable(Roster& roster, bool trust_names) {
     return (role_in(roster, name) >= Role::Operator || roster.rights.contains(name)) &&
            !roster.keys.contains(name);
   });
-  return keyless == names.end()
-             ? std::string{}
-             : std::format(
-                   "lists '{}' without a key, so nobody could prove that name. `poseidon key` "
-                   "makes one. Or write `trust_names: true`, and whoever reaches this Core "
-                   "commands "
-                   "it under any name",
-                   *keyless);
+  if (keyless == names.end()) {
+    return {};
+  }
+  return std::format(
+      "lists '{}' without a key, so nobody could prove that name. `poseidon key` makes one. Or "
+      "write "
+      "`trust_names: true`, and whoever reaches this Core commands it under any name",
+      *keyless);
 }
 
 std::string joined(const auto& words) {

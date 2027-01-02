@@ -147,7 +147,7 @@ The demo's file says `trust_names: true`, so a name is believed, whoever says it
 it. `poseidon key` prints a secret and a key. The secret stays with you, in `POSEIDON_SECRET`. The key
 goes beside your name in the authority file of each robot, which is safe to commit:
 `- { name: lead, role: supervisor, key: 1f8a... }`. Take `trust_names` out and restart the Core. It
-then starts only if every operator and supervisor has a key. A stop never needs one.
+then starts only if every name that may command has a key. A stop never needs one.
 
 | Who | May |
 | --- | --- |

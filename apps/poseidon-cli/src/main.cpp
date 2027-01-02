@@ -17,7 +17,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <random>
 #include <ranges>
 #include <regex>
 #include <set>
@@ -1606,11 +1605,7 @@ int take(Cli& cli, Args /*args*/) {
   return control(cli, cli.client.principal());
 }
 int make_key() {
-  std::string secret;
-  std::random_device device;
-  while (secret.size() < poseidon::triton::kKeyBytes) {
-    secret += static_cast<char>(device());
-  }
+  const std::string secret = poseidon::triton::random_bytes(poseidon::triton::kKeyBytes);
   std::cout << std::format("POSEIDON_SECRET={}\nkey: {}\n", poseidon::triton::key_text(secret),
                            poseidon::triton::key_text(poseidon::triton::public_key(secret)));
   return 0;

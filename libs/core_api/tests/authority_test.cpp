@@ -100,15 +100,11 @@ TEST(Roster, WhoMayCommandHasAKeyOrTheFileTrustsNames) {
 }
 
 TEST(Roster, WhoHasARightNeedsAKeyToo) {
-  const std::string key = poseidon::triton::key_text(std::string(32, 'k'));
-  const std::string file = "alone_after_seconds: 60\nprincipals: [{ name: a, role: operator, key: '" +
-                           key + "' }, { name: b, role: observer, ";
-  for (const std::string right : {"act: [tree/edit]", "act_alone: [execution/start]"}) {
-    EXPECT_TRUE(refusal((right.starts_with("act:") ? file.substr(file.find('\n') + 1) : file) +
-                        right + " }]")
-                    .starts_with("lists 'b' without a key"))
-        << right;
-  }
+  const std::string lead = "principals: [{ name: a, role: operator, key: " + std::string(64, 'a') +
+                           " }, { name: b, role: observer, ";
+  EXPECT_TRUE(refusal(lead + "act: [tree/edit] }]").starts_with("lists 'b' without a key"));
+  EXPECT_TRUE(refusal("alone_after_seconds: 60\n" + lead + "act_alone: [execution/start] }]")
+                  .starts_with("lists 'b' without a key"));
 }
 
 TEST(Roster, APrincipalMayHaveRights) {
@@ -120,13 +116,15 @@ TEST(Roster, APrincipalMayHaveRights) {
             (std::vector<std::string>{"tree/edit", "execution/start"}));
   EXPECT_TRUE(roster(with("")).rights.empty());
   EXPECT_TRUE(
-      roster("trust_names: true\nprincipals: [{ name: a, role: operator, act: [], act_alone: [] }]").rights.empty());
+      roster("trust_names: true\nprincipals: [{ name: a, role: operator, act: [], act_alone: [] }]")
+          .rights.empty());
 }
 
 TEST(Roster, SaysWhatIsWrongWithRights) {
   const auto agent = [](const std::string& rights, const std::string& more = "") {
-    return refusal("trust_names: true\nprincipals: [{ name: a, role: operator }, { name: b, role: observer, " +
-                   rights + " }]\n" + more);
+    return refusal(
+        "trust_names: true\nprincipals: [{ name: a, role: operator }, { name: b, role: observer, " +
+        rights + " }]\n" + more);
   };
   const std::string wait = "alone_after_seconds: 60";
   EXPECT_EQ(agent("act: [tree/edit]"), "");
@@ -367,9 +365,10 @@ TEST_F(AuthorityTest, ARightToActNeedsNoControl) {
 }
 
 TEST_F(AuthorityTest, AnOperatorMayHaveARightToo) {
-  authority = Authority{roster("principals: [{ name: station-1, role: operator }, "
-                               "{ name: station-2, role: operator, act: [library/save] }]"),
-                        now};
+  authority =
+      Authority{roster("trust_names: true\nprincipals: [{ name: station-1, role: operator }, "
+                       "{ name: station-2, role: operator, act: [library/save] }]"),
+                now};
   ASSERT_EQ(take("station-1"), "");
   EXPECT_EQ(authority.refused("station-2", now, "library/save"), "");
   EXPECT_NE(authority.refused("station-2", now, "library/delete"), "");

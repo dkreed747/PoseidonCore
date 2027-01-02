@@ -47,13 +47,11 @@ class Client {
   explicit Client(std::string principal = {}, std::string secret = {});
   [[nodiscard]] const std::string& principal() const { return principal_; }
   [[nodiscard]] const zenoh::Session& session() const { return session_; }
-  // A new request from this client as it is sent on that key, proven if there is a secret.
   template <class Request>
   [[nodiscard]] std::string sealed(const std::string& key, Request request) const {
     *request.mutable_header() = header(key);
     return with_proof(key, request.SerializeAsString());
   }
-  // What the next request to the Core of that key is proven with.
   void learn(const std::string& key, const v1::ReplyHeader& header) const;
   // Every answer to one query, sent once. `everyone` asks every Core the key matches, not one.
   // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a key, then what is sent on it

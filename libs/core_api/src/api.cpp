@@ -283,17 +283,16 @@ struct ApiSide {
       if (!triton::is_principal(principal)) {
         principal.clear();
       }
-      exchange->stop(
-          {.command = api::Stop{},
-           .principal = std::move(principal),
-           .finish =
-               [call = std::move(call), recorded, proofs](const api::Taken& taken) mutable {
-                 recorded();
-                 call.reply.set_outcome(taken.effect);
-                 send(*proofs, call);
-               },
-           .taken = {},
-           .bytes = bytes});
+      exchange->stop({.command = api::Stop{},
+                      .principal = std::move(principal),
+                      .finish =
+                          [call = std::move(call), recorded, proofs](const auto& taken) mutable {
+                            recorded();
+                            call.reply.set_outcome(taken.effect);
+                            send(*proofs, call);
+                          },
+                      .taken = {},
+                      .bytes = bytes});
     });
   }
 

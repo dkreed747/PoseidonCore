@@ -17,7 +17,8 @@ A Core takes a command only from a name that its authority file lists, proven wi
 can reach the Core's router can command it. These hold in both cases, by design:
 
 - Anyone may read, and anyone may stop the mission.
-- Nothing is encrypted, and a reply is not proven to come from the Core.
+- Nothing is encrypted ([#665](https://github.com/dkreed747/poseidoncore/issues/665),
+  [#666](https://github.com/dkreed747/poseidoncore/issues/666)), and a reply is not proven to come from the Core.
 - Who can hold back a request on its way can deliver it up to a minute late.
 
 Links between robots prove nothing yet. Once robots pass commands on (ADR 0020), anyone who can send on any link of any

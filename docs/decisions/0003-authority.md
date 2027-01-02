@@ -43,7 +43,7 @@ A `number` is needed only by a robot with links, as other robots know an operato
 
 ## How a name is proven
 
-Dec 25, 2026 (#56). **D** Dec 25: each name has a secret, before 1.0.0. **D** Jan 2, 2027: N1, N7, and that C2 forgets a secret when its tab closes. The rest are defaults.
+Dec 25, 2026 (#667, out of #56). **D** Dec 25: each name has a secret, before 1.0.0. **D** Jan 2, 2027: N1, N7, and that C2 forgets a secret when its tab closes. The rest are defaults.
 
 ```mermaid
 sequenceDiagram
@@ -68,8 +68,8 @@ sequenceDiagram
 | N9 | What it costs | 86 bytes for each request, 0.07 ms to sign and 0.09 ms to check, not on the tick. 1 MiB: 3 ms and 1.4 ms | |
 | N10 | Over a slow link | A start with this signature takes six sound frames, and with a code of 8 bytes one. So commands through other robots get a short proof of their own, with #191 | |
 
-Not covered: replies are not proven, nothing is encrypted, and a request held back on its way works for up
-to a minute.
+Not covered: replies are not proven, nothing is encrypted (#665 over Zenoh, #666 over sound), and a request
+held back on its way works for up to a minute.
 
 ## Rights for each operation
 

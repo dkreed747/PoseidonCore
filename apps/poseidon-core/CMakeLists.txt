@@ -708,5 +708,5 @@ add_dependencies(api_tests hung_plugin)
 target_compile_definitions(api_tests PRIVATE CORE="$<TARGET_FILE:poseidon-core>" API_DIR="${api}"
   PLUGINS="${PROJECT_BINARY_DIR}/plugins" HUNG_DIR="${hung}")
 target_link_libraries(api_tests PRIVATE Poseidon::core_library Poseidon::triton_zenoh
-  Poseidon::triton_proof   GTest::gtest_main)
+  Poseidon::triton_proof GTest::gtest_main)
 gtest_discover_tests(api_tests PROPERTIES RESOURCE_LOCK api_port)

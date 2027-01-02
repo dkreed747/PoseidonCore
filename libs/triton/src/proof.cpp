@@ -5,6 +5,7 @@
 #include <array>
 #include <format>
 #include <memory>
+#include <random>
 #include <stdexcept>
 
 namespace poseidon::triton {
@@ -40,6 +41,15 @@ std::string signed_text(std::string_view key, std::string_view request) {
   return text;
 }
 }  // namespace
+
+std::string random_bytes(std::size_t count) {
+  std::random_device device;
+  std::string bytes(count, '\0');
+  for (char& byte : bytes) {
+    byte = static_cast<char>(device());
+  }
+  return bytes;
+}
 
 std::optional<std::string> key_from(std::string_view hex) {
   constexpr std::string_view kDigits = "0123456789abcdef0123456789ABCDEF";
