@@ -255,7 +255,9 @@ struct ApiSide {
         return;
       }
       const std::size_t bytes = call.bytes();
-      std::string principal = proven_in(*proofs, call, call.first_header());
+      call.check(*proofs);
+      std::string principal = call.verdict.heard();
+      const std::string next_challenge = call.verdict.next_challenge;
       if (!exchange->receive(
               {.operation = operation,
                .bytes = bytes,
@@ -266,8 +268,9 @@ struct ApiSide {
                    handle(std::move(call), stops);
                  }
                }})) {
-        api::Call<Request, Reply>{query.clone(), key}.refuse(
-            msg::RESULT_CODE_BUSY, "too many requests wait for this Core: ask again");
+        api::Call<Request, Reply> refused{query.clone(), key};
+        refused.verdict.next_challenge = next_challenge;
+        refused.refuse(msg::RESULT_CODE_BUSY, "too many requests wait for this Core: ask again");
       }
     });
   }
@@ -277,19 +280,20 @@ struct ApiSide {
     listen(key, [exchange = exchange, recorded = recorded, proofs = proofs,
                  key](const zenoh::Query& query) {
       Stop call{query.clone(), key};
+      call.check(*proofs);
       call.read_or_clear();
       const std::size_t bytes = call.bytes();
-      std::string principal = proven_in(*proofs, call, call.request.header());
+      std::string principal = call.verdict.heard();
       if (!triton::is_principal(principal)) {
         principal.clear();
       }
       exchange->stop({.command = api::Stop{},
                       .principal = std::move(principal),
                       .finish =
-                          [call = std::move(call), recorded, proofs](const auto& taken) mutable {
+                          [call = std::move(call), recorded](const api::Taken& taken) mutable {
                             recorded();
                             call.reply.set_outcome(taken.effect);
-                            send(*proofs, call);
+                            call.send();
                           },
                       .taken = {},
                       .bytes = bytes});
@@ -303,36 +307,25 @@ struct ApiSide {
     catalog->identity({}, known);
     listen(key, [known = std::move(known), proofs = proofs, key](const zenoh::Query& query) {
       Identity call{query.clone(), key};
-      if (call.fits() && call.read() && has_id(call)) {
+      if (!call.fits()) {
+        return;
+      }
+      call.check(*proofs);
+      if (call.read() && has_id(call)) {
         call.reply = known;
-        send(*proofs, call);
+        call.send();
       }
     });
   }
 
-  static std::string doubt(api::Proofs& proofs, const auto& call,
-                           const msg::RequestHeader& header) {
-    return header.principal().empty()
-               ? std::string{}
-               : proofs.doubt(call.key, header, call.payload(), std::chrono::steady_clock::now());
-  }
-  static std::string proven_in(api::Proofs& proofs, const auto& call,
-                               const msg::RequestHeader& header) {
-    return doubt(proofs, call, header).empty() ? header.principal() : std::string{};
-  }
-  static void send(api::Proofs& proofs, auto& call) {
-    const msg::RequestHeader& asked = call.request.header();
-    const std::string newest = proofs.newest(std::chrono::steady_clock::now());
-    if (!asked.principal().empty() && asked.challenge() != newest) {
-      call.reply.mutable_header()->set_challenge(newest);
-    }
-    call.send();
-  }
   bool is_proven(auto& call) {
-    const std::string why = doubt(*proofs, call, call.request.header());
+    std::string why = call.verdict.doubt;
+    const std::string& named = call.request.header().principal();
+    if (named != call.verdict.principal && proofs->has_key(named)) {
+      why = "the request has two headers, or its header is not the first field";
+    }
     if (!why.empty()) {
-      refuse(*call.reply.mutable_header(), msg::RESULT_CODE_UNPROVEN, why);
-      send(*proofs, call);
+      call.refuse(msg::RESULT_CODE_UNPROVEN, why);
     }
     return why.empty();
   }
@@ -370,7 +363,7 @@ struct ApiSide {
           constexpr bool kRenews = std::is_same_v<Request, msg::RenewControlRequest>;
           if (has_id(call) && (!kRenews || is_proven(call))) {
             attempt(call.reply, [&] { (subject.*handle)(call.request, call.reply); });
-            send(*proofs, call);
+            call.send();
           }
         });
   }
@@ -387,20 +380,25 @@ struct ApiSide {
           }
           const std::string principal = call.request.header().principal();
           std::string asked = principal + call.request.header().request_id() + call.key;
-          if (const std::string* before = replies.find(asked)) {
+          const std::string* before = replies.find(asked);
+          if (before == nullptr && !call.verdict.is_first) {
+            before = refusals.find(call.verdict.proof);
+          }
+          if (before != nullptr) {
             call.reply.ParseFromString(*before);
-            send(*proofs, call);
+            call.send();
             return;
           }
-          if (!proofs->first_use(principal, call.payload())) {
+          if (!call.verdict.is_first) {
             call.refuse(msg::RESULT_CODE_UNPROVEN,
-                        "this request came before and was answered: ask anew");
+                        "this request came before, and its answer is gone: ask anew");
             return;
           }
           if constexpr (from == From::Holder) {
             const std::string why = authority.refused(principal, caught_up(), call.label().key());
             if (!why.empty()) {
-              call.refuse(msg::RESULT_CODE_PERMISSION_DENIED, why);
+              refuse(*call.reply.mutable_header(), msg::RESULT_CODE_PERMISSION_DENIED, why);
+              conclude(std::move(asked), call);
               return;
             }
           }
@@ -426,8 +424,10 @@ struct ApiSide {
     const msg::ResultCode code = call.reply.header().code();
     if (code == msg::RESULT_CODE_OK || code == msg::RESULT_CODE_STOPPED) {
       replies.keep(std::move(asked), call.reply.SerializeAsString());
+    } else if (!call.verdict.proof.empty()) {
+      refusals.keep(call.verdict.proof, call.reply.SerializeAsString());
     }
-    send(*proofs, call);
+    call.send();
   }
 
   std::optional<Step<msg::EditTreeReply>> edit(const msg::EditTreeRequest& request,
@@ -608,6 +608,7 @@ struct ApiSide {
   Authority authority;
   api::Handoff announced{.holder = {}, .lease = msg::LEASE_UNHELD};
   api::Replies replies;
+  api::Replies refusals;
   std::shared_ptr<Exchange> exchange;
   std::function<void()> recorded;
   std::string prefix;

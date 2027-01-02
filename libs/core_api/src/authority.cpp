@@ -155,6 +155,11 @@ std::string enter(Roster& roster, const authority::Listed& listed) {
     if (!bytes) {
       return std::format("gives '{}' a key that is not {}", name, triton::kKeyRule);
     }
+    const auto same =
+        std::ranges::find(roster.keys, *bytes, &decltype(roster.keys)::value_type::second);
+    if (same != roster.keys.end()) {
+      return std::format("gives '{}' and '{}' the same key", same->first, name);
+    }
     roster.keys.emplace(name, *bytes);
   }
   if (!number) {

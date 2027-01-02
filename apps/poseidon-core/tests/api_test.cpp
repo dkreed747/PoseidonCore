@@ -1013,13 +1013,21 @@ TEST_F(ProvenTest, AnUnprovenStopHoldsOffWhoActsAlone) {
   EXPECT_EQ(starts(), msg::RESULT_CODE_OK);
 }
 
+TEST_F(ProvenTest, ARefusalStaysTheSameForTheSameBytes) {
+  const std::string early = lead.sealed(kPrefix + kStart, a_start());
+  EXPECT_EQ(send_bytes(kStart, early).code(), msg::RESULT_CODE_PERMISSION_DENIED);
+  take();
+  EXPECT_EQ(send_bytes(kStart, early).code(), msg::RESULT_CODE_PERMISSION_DENIED);
+  EXPECT_EQ(now().state(), msg::MISSION_STATE_IDLE);
+}
+
 TEST_F(ProvenTest, TheSameBytesWorkOnceAndForOneOperation) {
   take();
   msg::DeleteTreeRequest nothing;
   nothing.set_name("no-such");
   const std::string refused = lead.sealed(kPrefix + "library/delete", nothing);
   EXPECT_EQ(send_bytes("library/delete", refused).code(), msg::RESULT_CODE_NOT_FOUND);
-  EXPECT_EQ(send_bytes("library/delete", refused).code(), msg::RESULT_CODE_UNPROVEN);
+  EXPECT_EQ(send_bytes("library/delete", refused).code(), msg::RESULT_CODE_NOT_FOUND);
   const std::string begun = lead.sealed(kPrefix + kStart, a_start());
   EXPECT_EQ(send_bytes("library/save", begun).code(), msg::RESULT_CODE_UNPROVEN);
   EXPECT_EQ(send_bytes(kStart, begun).code(), msg::RESULT_CODE_OK);
@@ -1043,6 +1051,18 @@ TEST_F(ProvenTest, ASecondHeaderGivesNoOtherName) {
                                    kPrefix + kStart, bytes + theirs.SerializeAsString(), kOthers))
                 .code(),
             msg::RESULT_CODE_UNPROVEN);
+}
+
+TEST_F(ProvenTest, CopiedBytesRenewNoLease) {
+  take();
+  const std::string renewal = lead.sealed(kPrefix + "authority/renew", msg::RenewControlRequest{});
+  const std::string list = lead.sealed(kPrefix + "library/list", msg::ListSavedTreesRequest{});
+  for (int copy = 0; copy < 9; ++copy) {
+    EXPECT_EQ(send_bytes("authority/renew", renewal).code(), msg::RESULT_CODE_OK);
+    EXPECT_EQ(send_bytes("library/list", list).code(), msg::RESULT_CODE_OK);
+    std::this_thread::sleep_for(400ms);
+  }
+  EXPECT_EQ(now().lease(), msg::LEASE_LAPSED);
 }
 
 TEST_F(ProvenTest, NothingUnprovenRenewsALease) {

@@ -97,6 +97,9 @@ TEST(Roster, WhoMayCommandHasAKeyOrTheFileTrustsNames) {
   EXPECT_TRUE(refusal(one + " }]").starts_with("lists 'a' without a key"));
   EXPECT_TRUE(refusal(one + ", key: '" + key + "' }]\ntrust_names: true").contains("trust_names"));
   EXPECT_TRUE(refusal(one + ", key: '" + key.substr(1) + "' }]").contains("gives 'a' a key"));
+  EXPECT_TRUE(
+      refusal(one + ", key: '" + key + "' }, { name: b, role: supervisor, key: '" + key + "' }]")
+          .contains("the same key"));
 }
 
 TEST(Roster, WhoHasARightNeedsAKeyToo) {

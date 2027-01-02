@@ -50,6 +50,7 @@ TEST(Proof, AKeyIs64HexDigits) {
   EXPECT_FALSE(key_from("-1cdef0101010101010101010101010101010101010101010101010101010101"));
   EXPECT_FALSE(key_from("0xcdef0101010101010101010101010101010101010101010101010101010101"));
   EXPECT_FALSE(key_from(""));
+  EXPECT_FALSE(key_from(std::string(64, '0')));
   const std::string secret = "secret-" + std::string(64, 'a');
   EXPECT_TRUE(poseidon::triton::secret_from(secret));
   EXPECT_FALSE(key_from(secret));

@@ -82,7 +82,7 @@ message ReplyHeader {
   ResultCode code = 1;
   string message = 2;
   // In the reply to whoever names a principal, if the request does not have it: what the next
-  // proofs are made with. One lasts from 30 s to a minute.
+  // proofs are made with. One lasts for a minute, and there is a new one after 30 s.
   bytes challenge = 3;
 }
 

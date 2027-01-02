@@ -1,5 +1,7 @@
 #include "poseidon/core/api/proofs.hpp"
 
+#include <algorithm>
+#include <array>
 #include <format>
 #include <utility>
 
@@ -7,53 +9,47 @@
 
 namespace poseidon::api {
 
-void Proofs::turn(Time now) {
-  if (!newest_.bytes.empty() && now - made_ < kPeriod) {
+void Proofs::count(Verdict& verdict, const std::string& challenge, Time now) {
+  const std::array<Challenge*, 2> known{&newest_, &last_};
+  const auto* const found = std::ranges::find(known, challenge, &Challenge::bytes);
+  if (challenge.empty() || found == known.end() || now - (*found)->made >= kLasts) {
+    verdict.doubt = "the proof is too old: make it with the challenge of this reply";
     return;
   }
-  const bool last_is_too_old = now - made_ >= 2 * kPeriod;
-  last_ = last_is_too_old ? Challenge{} : std::move(newest_);
-  newest_ = {.bytes = triton::random_bytes(16), .used = {}};
-  made_ = now;
+  verdict.is_first = (*found)->used.insert(verdict.proof).second;
 }
 
-std::string Proofs::newest(Time now) {
-  const std::scoped_lock lock{mutex_};
-  turn(now);
-  return newest_.bytes;
-}
-
-std::string Proofs::doubt(std::string_view key, const triton::v1::RequestHeader& header,
-                          std::string_view request, Time now) {
-  const auto key_of = keys_.find(header.principal());
-  if (key_of == keys_.end()) {
-    return {};
+Verdict Proofs::check(std::string_view key, const triton::v1::RequestHeader& header,
+                      std::string_view request, Time now) {
+  Verdict verdict;
+  verdict.principal = header.principal();
+  if (verdict.principal.empty()) {
+    return verdict;
   }
-  if (triton::proof_in(request).empty()) {
-    return std::format(
-        "'{}' has a key here, and the request does not prove the name: it needs the secret of that "
-        "key",
-        key_of->first);
-  }
-  {
-    const std::scoped_lock lock{mutex_};
-    turn(now);
-    const std::string& challenge = header.challenge();
-    if (challenge.empty() || (challenge != newest_.bytes && challenge != last_.bytes)) {
-      return "the proof is too old: make it with the challenge of this reply";
+  const auto key_of = keys_.find(verdict.principal);
+  const bool needs_proof = key_of != keys_.end();
+  if (needs_proof) {
+    verdict.proof = triton::proof_in(request);
+    if (verdict.proof.empty()) {
+      verdict.doubt = std::format(
+          "'{}' has a key here, and the request does not prove the name: it needs the secret of "
+          "that key",
+          verdict.principal);
+    } else if (!triton::is_proven(key, request, key_of->second)) {
+      verdict.doubt = std::format("the secret is not the one of '{}' here", verdict.principal);
     }
   }
-  return triton::is_proven(key, request, key_of->second)
-             ? std::string{}
-             : std::format("the secret is not the one of '{}' here", key_of->first);
-}
-
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-bool Proofs::first_use(std::string_view principal, std::string_view request) {
-  const std::string_view proof = triton::proof_in(request);
   const std::scoped_lock lock{mutex_};
-  return !keys_.contains(principal) ||
-         (!last_.used.contains(proof) && newest_.used.emplace(proof).second);
+  if (newest_.bytes.empty() || now - newest_.made >= kNewest) {
+    last_ = std::exchange(newest_, {.bytes = triton::random_bytes(16), .made = now, .used = {}});
+  }
+  if (needs_proof && verdict.doubt.empty()) {
+    count(verdict, header.challenge(), now);
+  }
+  if (header.challenge() != newest_.bytes) {
+    verdict.next_challenge = newest_.bytes;
+  }
+  return verdict;
 }
 
 }  // namespace poseidon::api

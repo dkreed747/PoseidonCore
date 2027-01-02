@@ -1,14 +1,16 @@
 #pragma once
 
-#include <array>
+#include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <span>
 #include <string>
 #include <utility>
+#include <vector>
 #include <zenoh.hxx>
 
+#include "poseidon/core/api/proofs.hpp"
 #include "poseidon/core/api/reply.hpp"
 #include "poseidon/triton/v1/triton.pb.h"
 
@@ -40,19 +42,16 @@ struct Call {
                        label().request_max()));
     return false;
   }
-  [[nodiscard]] std::string payload() const {
-    const auto sent = query.get_payload();
-    return sent ? sent->get().as_string() : std::string{};
-  }
-  [[nodiscard]] msg::RequestHeader first_header() const {
+  void check(Proofs& proofs) {
     static_assert(Request::kHeaderFieldNumber == 1);
-    const auto payload = query.get_payload();
-    if (!payload) {
-      return {};
+    const auto sent = query.get_payload();
+    if (!sent || bytes() > label().request_max()) {
+      return;
     }
-    std::array<std::uint8_t, kHeaderMax> start{};
-    zenoh::Bytes::Reader reader = payload->get().reader();
-    return header_in(std::span{start}.first(reader.read(start.data(), start.size())));
+    payload = sent->get().as_string();
+    const std::vector<std::uint8_t> start{payload.begin(),
+                                          payload.begin() + std::min(payload.size(), kHeaderMax)};
+    verdict = proofs.check(key, header_in(start), payload, std::chrono::steady_clock::now());
   }
   bool read() {
     if (parse()) {
@@ -65,11 +64,14 @@ struct Call {
     return false;
   }
   void read_or_clear() {
-    if (bytes() > label().request_max() || !parse()) {
+    if (!parse()) {
       request.Clear();
     }
   }
-  void send() const {
+  void send() {
+    if (!verdict.next_challenge.empty()) {
+      reply.mutable_header()->set_challenge(verdict.next_challenge);
+    }
     zenoh::Query::ReplyOptions options;
     options.encoding = encoding(reply);
     zenoh::ZResult gone = 0;
@@ -80,10 +82,12 @@ struct Call {
     send();
   }
 
-  bool parse() { return request.ParseFromString(payload()); }
+  bool parse() { return request.ParseFromString(payload); }
 
   zenoh::Query query;
   std::string key;
+  std::string payload;
+  Verdict verdict;
   Request request;
   Reply reply;
 };

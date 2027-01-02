@@ -1688,7 +1688,11 @@ int run(const Command& command, std::string principal, const std::string& wanted
   }
   std::string secret;
   try {
-    secret = secret_from_environment();
+    std::string given = secret_from_environment();
+    if (!given.empty()) {
+      std::ignore = poseidon::triton::proven("", "", given);
+    }
+    secret = std::move(given);
   } catch (const std::exception& error) {
     std::cerr << "poseidon: " << error.what() << '\n';
     if (command.run != stop) {

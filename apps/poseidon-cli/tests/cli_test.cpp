@@ -1221,6 +1221,23 @@ TEST_F(CliTest, StopsWhateverTheSecretIs) {
   EXPECT_TRUE(printed.ends_with("auv1: nothing is running\n")) << printed;
 }
 
+TEST_F(CliTest, StopsWhereNothingCanBeSigned) {
+  await("state", "idle");
+  const std::string conf = testing::TempDir() + "fips.cnf";
+  std::ofstream{conf} << "openssl_conf = o\n[o]\nalg_section = a\n[a]\n"
+                         "default_properties = fips=yes\n";
+  setenv("OPENSSL_CONF", conf.c_str(), 1);
+  setenv("POSEIDON_SECRET", ("secret-" + std::string(64, 'a')).c_str(), 1);
+  const auto [refused, why] = poseidon("take");
+  const auto [code, printed] = poseidon("stop");
+  unsetenv("POSEIDON_SECRET");
+  unsetenv("OPENSSL_CONF");
+  EXPECT_EQ(refused, 1);
+  EXPECT_TRUE(why.contains("OpenSSL has no Ed25519 here")) << why;
+  EXPECT_EQ(code, 0) << printed;
+  EXPECT_TRUE(printed.ends_with("auv1: nothing is running\n")) << printed;
+}
+
 TEST_F(CliTest, SaysSoonThatAStopIsNotConfirmed) {
   await("state", "idle");
   core->freeze();

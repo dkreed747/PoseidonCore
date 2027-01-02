@@ -53,7 +53,8 @@ std::string random_bytes(std::size_t count) {
 
 std::optional<std::string> key_from(std::string_view hex) {
   constexpr std::string_view kDigits = "0123456789abcdef0123456789ABCDEF";
-  if (hex.size() != 2 * kKeyBytes || hex.find_first_not_of(kDigits) != std::string_view::npos) {
+  if (hex.size() != 2 * kKeyBytes || hex.find_first_not_of('0') == std::string_view::npos ||
+      hex.find_first_not_of(kDigits) != std::string_view::npos) {
     return std::nullopt;
   }
   std::string bytes;
