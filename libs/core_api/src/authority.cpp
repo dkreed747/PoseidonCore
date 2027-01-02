@@ -65,13 +65,8 @@ bool succeeds(const Roster& roster, std::string_view name) {
           (!roster.succession || std::ranges::contains(*roster.succession, name)));
 }
 
-std::string unprovable(Roster& roster, bool trust_names) {
-  roster.trust_names = trust_names;
-  const auto wrong = std::ranges::find(roster.keys, "", &decltype(roster.keys)::value_type::second);
-  if (wrong != roster.keys.end()) {
-    return std::format("gives '{}' a key that is not {}", wrong->first, triton::kKeyRule);
-  }
-  if (trust_names) {
+std::string unprovable(const Roster& roster) {
+  if (roster.trust_names) {
     return roster.keys.empty()
                ? std::string{}
                : std::format(
@@ -156,7 +151,11 @@ std::string enter(Roster& roster, const authority::Listed& listed) {
     roster.rights.emplace(name, Rights{.act = act, .act_alone = act_alone});
   }
   if (key) {
-    roster.keys.emplace(name, triton::key_from(*key).value_or(""));
+    const auto bytes = triton::key_from(*key);
+    if (!bytes) {
+      return std::format("gives '{}' a key that is not {}", name, triton::kKeyRule);
+    }
+    roster.keys.emplace(name, *bytes);
   }
   if (!number) {
     return {};
@@ -180,6 +179,7 @@ std::string fill(Roster& roster, File file) {
   }
   roster.lease_seconds = file.lease_seconds;
   roster.alone_after_seconds = file.alone_after_seconds;
+  roster.trust_names = file.trust_names;
   for (const authority::Listed& listed : file.principals) {
     if (std::string wrong = enter(roster, listed); !wrong.empty()) {
       return wrong;
@@ -208,7 +208,7 @@ std::string fill(Roster& roster, File file) {
           *stray);
     }
   }
-  if (std::string why = unprovable(roster, file.trust_names); !why.empty()) {
+  if (std::string why = unprovable(roster); !why.empty()) {
     return why;
   }
   roster.succession = std::move(file.succession);

@@ -79,6 +79,7 @@ services:
       # Who gives the commands: a name in config/authority.yaml. Set another one on every other
       # machine: who shares a name shares control.
       POSEIDON_AS: ${POSEIDON_AS:-station-1}
+      POSEIDON_SECRET: ${POSEIDON_SECRET:-}
     volumes:
       - ./config:/etc/poseidon:ro
 

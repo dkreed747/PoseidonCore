@@ -57,7 +57,7 @@ sequenceDiagram
 
 | # | Call | Decision | Instead of |
 | --- | --- | --- | --- |
-| N1 | What the file holds | **D** A public `key`. The client has the secret (Ed25519). `poseidon key` makes both | The secret itself. Whoever reads the file of one robot then commands all that list the name, and the file cannot be committed |
+| N1 | What the file holds | **D** A public `key`. The client has the secret (Ed25519). `poseidon key` makes both. A secret starts with `secret-`, so one that is pasted as a `key` is refused, and not committed unseen | The secret itself. Whoever reads the file of one robot then commands all that list the name, and the file cannot be committed |
 | N2 | What is signed | The key the request is sent to, which has the Core's ID and the operation, a zero byte, and the request as serialized. The proof is appended as a second header, which a Protobuf parser merges into the first. So no language needs a canonical form | A proof over chosen fields, where one that is forgotten can be changed. An attachment, which the page of C2 and the mesh would have to carry |
 | N3 | Why an old request does not work | The Core makes a random challenge every 30 s, takes the last two, and takes each proof once. A restart makes a new one | The time of day, as clocks differ. A counter, which a client would have to keep, and which two processes with one name would share |
 | N4 | How a client gets it | In the header of any reply, when the request had another. The CLI asks for the identity first, so it costs no round trip | An operation of its own |
@@ -65,7 +65,7 @@ sequenceDiagram
 | N6 | Two headers in one request | The name is checked again after parsing. The first header alone named the signer, and a second one inside the signed bytes made an operator the supervisor | |
 | N7 | A name that may command, by its role or by `act` or `act_alone`, without a key | **D** The Core does not start, unless the file says `trust_names: true`. The demos do | To believe the name in silence |
 | N8 | A secret the CLI cannot read | A stop goes out all the same. The first version sent none | |
-| N9 | What it costs | 86 bytes for each request, 0.07 ms to sign and 0.09 ms to check, not on the tick. 1 MiB: 3 ms and 1.4 ms | |
+| N9 | What it costs | 86 bytes for each request, 0.07 ms to sign and 0.09 ms for each check, not on the tick. A command is checked twice, as it arrives and at its turn, since it may have waited past its challenge. 1 MiB: 3 ms to sign, 1.4 ms for a check | |
 | N10 | Over a slow link | A start with this signature takes six sound frames, and with a code of 8 bytes one. So commands through other robots get a short proof of their own, with #191 | |
 
 Not covered: replies are not proven, nothing is encrypted (#665 over Zenoh, #666 over sound), and a request

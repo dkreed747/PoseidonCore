@@ -138,15 +138,12 @@ struct Cli {
   }
   template <class Reply, class Request>
   Reply call_once(const std::string& operation, Request request) {
-    const std::string key = core() + operation;
-    const auto answers =
-        client.get(key, client.sealed(key, std::move(request)), std::chrono::seconds{1});
-    Reply reply;
-    if (answers.empty() || !answers.front().ok || !reply.ParseFromString(answers.front().payload)) {
+    auto reply =
+        client.call_once<Reply>(core() + operation, std::move(request), std::chrono::seconds{1});
+    if (!reply) {
       throw std::runtime_error("no answer");
     }
-    client.learn(key, reply.header());
-    return accepted(std::move(reply));
+    return accepted(*std::move(reply));
   }
   template <class Reply>
   [[nodiscard]] Reply accepted(Reply reply) const {
@@ -310,13 +307,8 @@ void keep_control(const Cli& cli, const msg::Summary& now) {
   if (now.holder().empty() || now.holder() != cli.client.principal()) {
     return;
   }
-  const std::string key = cli.prefix + "authority/renew";
-  const auto answers = cli.client.get(key, cli.client.sealed(key, msg::RenewControlRequest{}),
-                                      std::chrono::seconds{1});
-  msg::RenewControlReply reply;
-  if (!answers.empty() && answers.front().ok && reply.ParseFromString(answers.front().payload)) {
-    cli.client.learn(key, reply.header());
-  }
+  std::ignore = cli.client.call_once<msg::RenewControlReply>(
+      cli.prefix + "authority/renew", msg::RenewControlRequest{}, std::chrono::seconds{1});
 }
 
 struct Sampling {
@@ -1583,9 +1575,10 @@ std::string secret_from_environment() {
   if (text == nullptr || *text == '\0') {
     return {};
   }
-  const auto secret = poseidon::triton::key_from(text);
+  const auto secret = poseidon::triton::secret_from(text);
   if (!secret) {
-    throw std::runtime_error(std::format("$POSEIDON_SECRET is not {}", poseidon::triton::kKeyRule));
+    throw std::runtime_error("$POSEIDON_SECRET is not a secret as `poseidon key` prints it: " +
+                             std::string{poseidon::triton::kSecretMark} + " and 64 hex digits");
   }
   return *secret;
 }
@@ -1606,7 +1599,8 @@ int take(Cli& cli, Args /*args*/) {
 }
 int make_key() {
   const std::string secret = poseidon::triton::random_bytes(poseidon::triton::kKeyBytes);
-  std::cout << std::format("POSEIDON_SECRET={}\nkey: {}\n", poseidon::triton::key_text(secret),
+  std::cout << std::format("POSEIDON_SECRET={}{}\nkey: {}\n", poseidon::triton::kSecretMark,
+                           poseidon::triton::key_text(secret),
                            poseidon::triton::key_text(poseidon::triton::public_key(secret)));
   return 0;
 }

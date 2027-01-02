@@ -4,7 +4,6 @@
 #include <cstdlib>
 #include <format>
 #include <memory>
-#include <random>
 #include <thread>
 #include <variant>
 
@@ -37,14 +36,6 @@ zenoh::Session open() {
 
 std::string core_of(const std::string& key) { return key.substr(0, key.find("/v1/")); }
 
-std::string random_id() {
-  std::random_device device;
-  std::string bytes(16, '\0');
-  for (char& byte : bytes) {
-    byte = static_cast<char>(device());
-  }
-  return bytes;
-}
 }  // namespace
 
 std::string uuid_text(const std::string& bytes) {
@@ -101,7 +92,7 @@ v1::RequestHeader Client::header(const std::string& key) const {
     header.set_challenge(challenges_[core_of(key)]);
   }
   header.set_principal(principal_);
-  header.set_request_id(random_id());
+  header.set_request_id(random_bytes(16));
   return header;
 }
 

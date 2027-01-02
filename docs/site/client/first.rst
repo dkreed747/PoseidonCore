@@ -131,13 +131,16 @@ Prove a name
 ------------
 
 A Core whose authority file has a ``key`` for a name takes commands from that name only with a proof. Make
-the pair with ``poseidon key``. Sign every request, reads too, for only a proven one renews your lease:
+the pair with ``poseidon key``, and ``pip install cryptography``. Sign every request, reads too, for only a proven one renews your lease:
 
 .. code-block:: python
 
+   import os
+
    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-   SECRET = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(os.environ["POSEIDON_SECRET"]))
+   HEX = os.environ["POSEIDON_SECRET"].removeprefix("secret-")
+   SECRET = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(HEX))
 
 
    def prove(key, request, challenge):
@@ -145,6 +148,8 @@ the pair with ``poseidon key``. Sign every request, reads too, for only a proven
        request.header.challenge = challenge
        said = request.SerializeToString()
        return said + b"\x0a\x42\x32\x40" + SECRET.sign(key.encode() + b"\0" + said)
+
+In ``ask``, the payload is then ``prove(key, request, challenge)``.
 
 - **The challenge** is in the header of a reply whenever yours is not the newest: keep it for the next
   request. The reply to ``catalog/identity`` brings the first one. One lasts at least 30 seconds.

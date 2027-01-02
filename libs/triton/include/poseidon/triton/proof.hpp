@@ -10,8 +10,11 @@ namespace poseidon::triton {
 constexpr std::size_t kKeyBytes = 32;
 constexpr std::string_view kKeyRule = "64 hex digits, as `poseidon key` prints them";
 
+constexpr std::string_view kSecretMark = "secret-";
+
 std::string random_bytes(std::size_t count);
 std::optional<std::string> key_from(std::string_view hex);
+std::optional<std::string> secret_from(std::string_view text);
 std::string key_text(std::string_view key);
 std::string public_key(std::string_view secret);
 

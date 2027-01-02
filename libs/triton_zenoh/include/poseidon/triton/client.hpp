@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -52,7 +53,6 @@ class Client {
     *request.mutable_header() = header(key);
     return with_proof(key, request.SerializeAsString());
   }
-  void learn(const std::string& key, const v1::ReplyHeader& header) const;
   // Every answer to one query, sent once. `everyone` asks every Core the key matches, not one.
   // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a key, then what is sent on it
   [[nodiscard]] std::vector<Answer> get(const std::string& key, const std::string& payload,
@@ -82,6 +82,17 @@ class Client {
       header.set_challenge(reply.header().challenge());
     }
   }
+  template <class Reply, class Request>
+  [[nodiscard]] std::optional<Reply> call_once(const std::string& key, Request request,
+                                               std::chrono::milliseconds timeout) const {
+    const auto answers = get(key, sealed(key, std::move(request)), timeout);
+    Reply reply;
+    if (answers.empty() || !answers.front().ok || !reply.ParseFromString(answers.front().payload)) {
+      return std::nullopt;
+    }
+    learn(key, reply.header());
+    return reply;
+  }
   // Every Core that answers, found by its identity. Asks again, up to the edit timeout, until one
   // does, or until the one `wanted` names does, by its name or ID: it may be slow to connect.
   [[nodiscard]] std::vector<v1::GetIdentityReply> cores(const std::string& wanted = {}) const;
@@ -91,6 +102,7 @@ class Client {
  private:
   static constexpr int kChallenges = 3;
   [[nodiscard]] v1::RequestHeader header(const std::string& key) const;
+  void learn(const std::string& key, const v1::ReplyHeader& header) const;
   [[nodiscard]] std::string with_proof(const std::string& key, std::string request) const;
   [[nodiscard]] std::string ask(const std::string& key, const std::string& payload,
                                 std::chrono::milliseconds timeout, bool hold_on) const;

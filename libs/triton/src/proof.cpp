@@ -63,6 +63,10 @@ std::optional<std::string> key_from(std::string_view hex) {
   return bytes;
 }
 
+std::optional<std::string> secret_from(std::string_view text) {
+  return text.starts_with(kSecretMark) ? key_from(text.substr(kSecretMark.size())) : std::nullopt;
+}
+
 std::string key_text(std::string_view key) {
   std::string text;
   for (const char byte : key) {
