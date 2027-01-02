@@ -40,8 +40,9 @@ message RequestHeader {
   bytes request_id = 2;
   reserved 3;  // base_revision: it is a field of EditTreeRequest
   // Who asks: a name in the Core's authority file, of 1 to 64 letters, digits, _ and -, and not
-  // "nobody". Any other, or none, may read and stop. Who shares a name shares control. Nothing
-  // proves it yet: a Core believes what it is told.
+  // "nobody". Any other, or none, may read and stop. The file can also let a name do some
+  // operations without control. Who shares a name shares control. Nothing proves it yet: a Core
+  // believes what it is told.
   string principal = 4;
   reserved 5 to 7;  // the proof
 }
@@ -63,7 +64,9 @@ enum ResultCode {
   // reads gets it.
   RESULT_CODE_UNSUPPORTED = 9;
   RESULT_CODE_INTERNAL = 10;
-  RESULT_CODE_PERMISSION_DENIED = 11;  // for who holds control. `message` says who that is
+  // For who holds control, or has a right to this operation. `message` says who holds control, or
+  // what the sender may do.
+  RESULT_CODE_PERMISSION_DENIED = 11;
   RESULT_CODE_PROPOSAL_PENDING = 12;
   RESULT_CODE_STOPPED = 13;  // a stop came after this start, which then started nothing
 }
@@ -271,14 +274,14 @@ message ListSavedTreesReply {
 
 // library/save: keeps a mission file as the newest revision of the name in it, with a library ID of
 // its own: what flies stays as it was. If that very revision was edited here, the edits are
-// dropped, unless it is flying: then they stay, and `tree.revision` is above 1. A node that names a
-// subtree is pinned to that subtree's newest revision. The file must compile against this Core's
-// catalog, or VALIDATION_FAILED says why and nothing is kept. To save an older revision makes it
-// the newest again. What is saved is the newest after a restart too, unless the hand-written file
-// of that name has changed. NOT_WRITABLE: this Core has no folder to keep it in, could not
-// read what is saved there when it started, or its disk is nearly full. INTERNAL: the disk refused
-// it. Nothing has changed then. NOT_WRITABLE as well if the disk is slow: `message` says whether it
-// may still be saved. To be sure, save it again later.
+// dropped, or PERMISSION_DENIED for a sender who may not edit. If it is flying they stay, and
+// `tree.revision` is above 1. A node that names a subtree is pinned to that subtree's newest
+// revision. The file must compile against this Core's catalog, or VALIDATION_FAILED says why and
+// nothing is kept. To save an older revision makes it the newest again. What is saved is the newest
+// after a restart too, unless the hand-written file of that name has changed. NOT_WRITABLE: this
+// Core has no folder to keep it in, could not read what is saved there when it started, or its disk
+// is nearly full. INTERNAL: the disk refused it. Nothing has changed then. NOT_WRITABLE as well if
+// the disk is slow: `message` says whether it may still be saved. To be sure, save it again later.
 message SaveTreeRequest {
   option (operation) = {
     key: "library/save"
@@ -559,10 +562,13 @@ message EditTreeReply {
 }
 
 // authority/control, authority/renew: one principal at a time holds control of a Core, and no other
-// may start, edit, save or delete: it gets PERMISSION_DENIED. After boot nobody holds control. The
-// Core's authority file names the principals, each an observer, an operator or a supervisor, from
-// the least to the most. Any other client reads, as an observer does. Without a file all clients
-// do.
+// may start, edit, save, delete or clean: it gets PERMISSION_DENIED. After boot nobody holds
+// control. The Core's authority file names the principals, each an observer, an operator or a
+// supervisor, from the least to the most. Any other client reads, as an observer does. Without a
+// file all clients do.
+//
+// The file can let a principal do some of these operations without control: at any time, or once
+// nobody has been in control for as long as it says. A stop from anyone starts that time again.
 //
 // A stop is taken from everyone, always, and before any request that waits. It needs no header, so
 // an empty payload on execution/stop stops, and so does one that is too large or no request at all.

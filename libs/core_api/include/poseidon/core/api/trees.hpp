@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -46,7 +47,8 @@ class Trees {
   void list(const msg::ListSavedTreesRequest& request, msg::ListSavedTreesReply& reply);
   void file(const msg::GetSavedTreeRequest& request, msg::GetSavedTreeReply& reply) const;
   void check(const msg::CheckTreeRequest& request, msg::CheckTreeReply& reply) const;
-  void save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply, std::uint32_t flying);
+  void save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply, std::uint32_t flying,
+            const std::string& why_no_edit = {});
   void erase(const msg::DeleteTreeRequest& request, msg::DeleteTreeReply& reply,
              std::uint32_t flying);
   void clean(const msg::CleanLibraryRequest& request, msg::CleanLibraryReply& reply, bool flying);
@@ -71,6 +73,7 @@ class Trees {
   std::optional<Draft> draft(std::uint32_t wanted, msg::ReplyHeader& refusal) const;
 
  private:
+  [[nodiscard]] bool drops_edits(std::string_view file, std::uint32_t flying) const;
   void drop(std::uint32_t library_id);
   std::uint32_t library_id(const Revision& tree);
   [[nodiscard]] std::expected<Draft, std::vector<std::string>> as_saved(const Revision& tree) const;
