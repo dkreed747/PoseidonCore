@@ -215,7 +215,7 @@ class TorpedoAUV(Vehicle):
         sink = self.BUOYANCY / (self.DAMPING * aim.speed)
         nose = clamp(self.PITCH_PER_METRE * climb + self.trim - sink, self.PITCH_LIMIT)
         up = clamp(self.FIN_PER_RADIAN * (nose - state.pitch), self.MAX_FIN)
-        fins = [math.degrees(each) for each in (up, rudder, -up, -rudder)]
+        fins = [math.degrees(each) for each in (-up, rudder, up, -rudder)]
         return [*fins, clamp(self.surge(aim.speed, ahead), self.MAX_THRUST)]
 
 

@@ -30,7 +30,8 @@ class FakeOcean:
     what was: it pitches as it turns, rights itself as an upward current let it, and between rest
     and 1.6 m/s a current turns it in proportion.
 
-    https://github.com/dkreed747/poseidoncore/issues/169"""
+    https://github.com/dkreed747/poseidoncore/issues/169
+    https://github.com/dkreed747/poseidoncore/issues/670"""
 
     MASS, INERTIA, YAW_DAMPING = 31.0, 2.5, 0.75
     TORPEDO_MASS, TORPEDO_DAMPING, TORPEDO_DRAG = 36.0, 31.0, 0.14
@@ -95,7 +96,7 @@ class FakeOcean:
         for name, (x, y, z, yaw, vx, vy, vz, rate, pitch, _) in self.bodies.items():
             sensors[name] = {"DynamicsSensor":
                              [0, 0, 0, vx, vy, vz, x, y, z, 0, 0, 0, 0, 0, rate, 0,
-                              math.degrees(pitch),
+                              -math.degrees(pitch),
                               math.degrees(math.remainder(yaw, math.tau))]}
         self.listen(sensors)
         return sensors if len(sensors) > 1 else next(iter(sensors.values()))
@@ -132,7 +133,7 @@ class FakeOcean:
             body[axis] += body[4 + axis] * STEP
 
     def swim(self, body, action, current):
-        lifts, clockwise, lowers, counterclockwise, thrust = action
+        lowers, clockwise, lifts, counterclockwise, thrust = action
         yaw, pitch = body[3], body[8]
         nose = (math.cos(pitch) * math.cos(yaw), math.cos(pitch) * math.sin(yaw), math.sin(pitch))
         ahead = sum(over * along for over, along in zip(body[4:7], nose))
@@ -467,6 +468,10 @@ class BridgeTest(unittest.TestCase):
                 self.assertAlmostEqual(after(20, 0, 0, current=(0, current, 0))[5], drift,
                                        delta=0.03)
 
+    def test_a_positive_pitch_in_holoocean_is_nose_down(self):
+        reading = [0.0] * 16 + [10.0, 0.0]
+        self.assertAlmostEqual(bridge.state_of(reading, [0, 0]).pitch, -math.radians(10))
+
     def test_the_stand_in_torpedo_moves_as_holooceans_was_measured_to(self):
         after = functools.partial(self.drifted, "TorpedoAUV", 50)
         for thrust, speed, turn in (20, 0.68, 3.7), (50, 1.58, 9.5), (100, 3.13, 11.6):
@@ -483,8 +488,8 @@ class BridgeTest(unittest.TestCase):
             with self.subTest(thrust=thrust, current=current):
                 turned = -math.degrees(after(15, 0, 0, 0, 0, thrust, current=(0, -current, 0))[3])
                 self.assertAlmostEqual(turned, clockwise, delta=delta)
-        self.assertGreater(after(5, 15, 0, 0, 0, 50)[8], 0)
-        self.assertLess(after(5, 0, 0, 15, 0, 50)[8], 0)
+        self.assertLess(after(5, 15, 0, 0, 0, 50)[8], 0)
+        self.assertGreater(after(5, 0, 0, 15, 0, 50)[8], 0)
 
     def test_a_torpedo_holds_its_yaw_and_depth_in_the_demos_current(self):
         for yaw in range(4):

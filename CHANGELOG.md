@@ -22,7 +22,7 @@ To start: [A first mission](https://dkreed747.github.io/PoseidonCore/guide/missi
 | Who commands | One operator at a time holds control. A supervisor can take it. Everybody can stop |
 | Fences | A mission can turn the vehicle around once it has crossed the edge of a circle, to stay in it or out of it. It is a check in the mission, and no safety system |
 | Plugins | Behaviors, conditions, vehicles and links in C++, each tested without a Core |
-| Vehicles | A simulated underwater and a simulated surface vehicle in the image. An adapter for [HoloOcean](https://github.com/dkreed747/poseidoncore/blob/main/plugins/holoocean/README.md), which you build yourself |
+| Vehicles | A simulated underwater and a simulated surface vehicle in the image. An adapter for [HoloOcean](https://github.com/dkreed747/poseidoncore/blob/main/plugins/holoocean/README.md), which you build yourself. A hovering vehicle and a torpedo have flown the demo in it, a surface vessel only on a stand-in for it |
 | Teams | Robots hear each other over a network or a simulated radio, and a mission reads what another robot shares, by its role. Two scouts and a chaser hunt a target in the built-in simulator |
 | Operating | `poseidon` on the command line, and an API with clients in Python and C++ to copy. On the web page Poseidon C2: a map, the tree as it flies, a look back at a failure, a stop, and building a mission or opening a saved one, saving and starting it, and changing the one that flies |
 
