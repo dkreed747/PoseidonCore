@@ -28,6 +28,8 @@ class Affected(unittest.TestCase):
 
     def test_nothing_is_read_for_what_no_finding_comes_from(self) -> None:
         self.reads("README.md demo/mission.yaml demo/live.sh docs/site/conf.py", set())
+        page = "index.html public/icon.svg src/map.css src/map.ts src/map.tsx"
+        self.reads(" ".join(f"apps/c2/page/{file}" for file in page.split()), set())
 
     def test_all_are_read_when_the_reach_is_unknown(self) -> None:
         for file in (

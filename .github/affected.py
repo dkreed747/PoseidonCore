@@ -6,7 +6,8 @@ import tempfile
 from pathlib import Path
 
 NO_FINDINGS = re.compile(
-    r"(?!\.github/|docker/|CMakePresets\.json).*\.(md|rst|png|inc|txt|py|sh|ya?ml|json5?)"
+    r"(?!\.github/|docker/|CMakePresets\.json).*"
+    r"\.(md|rst|png|inc|txt|py|sh|ya?ml|json5?|html|css|svg|tsx?)"
 )
 BUILD_FILE = re.compile(r"(.*/)?CMakeLists\.txt|.*\.cmake")
 
