@@ -29,6 +29,7 @@ sequenceDiagram
 | 5 | A mission change to `RUNNING`, or with cause `FALLBACK`, voids every node status a reader holds and comes before the new tree's first status. So does a gap in the sequence numbers | Statuses restart with every tree |
 | 6 | The tests read the file's own descriptors: header first, a reply for every request, enum values prefixed, 0 unspecified, summary tags of one byte | They hold for a later addition without being edited |
 | 25 | `catalog/identity` has no number for the schema. `schema_revision`, field 6, is gone, and a client built with it reads 0 | Nothing read it, and PRs that changed the schema queued to count it up. A hash of `triton.proto` in its place was built and tried (#381): it worked, and nothing would read that either. It can come back with its first reader |
+| 35 | The API only grows, and a test holds it (#618). `libs/triton/tests/api_record.txt` has a line for each field, enum value and operation of the last release, and each must still be there, with no smaller limit. An addition needs no line until it is released. Before 1.0.0 a break that is meant changes its line, and from 1.0.0 on lines are only added. The record has no place for a type inside a message or a map, so another test refuses them. For a release, `api_now.txt` in the build folder is the new record | `buf breaking` 1.76 was tried first. It lets another operation key and a smaller limit pass, as both are options of a message, so it would need a second test with a record of its own |
 
 ## The server
 
@@ -57,7 +58,7 @@ sequenceDiagram
 | # | Decision | Why |
 | --- | --- | --- |
 | 15 | One operation, `authority/control`, with one field: who should hold control. Take, pass and give up are the same request. `authority/renew` only says that the holder is there | One handler and one event cover all three. Any request of the holder renews its lease, so most clients never send the other |
-| 16 | Who asks is a name in the request header, looked up in the Core's authority file, and proven if it has a key there | ADR 0003, rows P1 to P10. At first nothing was signed |
+| 16 | Who asks is a name in the request header, looked up in the Core's authority file, and proven if it has a key there | ADR 0003, rows N1 to N10. At first nothing was signed |
 | 17 | Who may take control and when: `Authority`, a class without a clock or a network. The holder is heard when its request arrives, not when it is answered | The API thread may have been busy for longer than a lease, and that must not cost the holder its control. Nor must a Core that stood still, as a paused container does: it counts the holder as heard when it goes on |
 | 18 | Nobody holds control after boot, and then nobody commands before it takes control | **D** ADR 0003 S1: to command is a deliberate act |
 | 19 | **D** `execution/stop` is never refused. It needs no header: an empty payload stops, and so does one too large or unreadable | There is always a way to stop the mission. The robot itself is stopped at the platform (ADR 0006). One that comes late through other robots: ADR 0020 row 25 |

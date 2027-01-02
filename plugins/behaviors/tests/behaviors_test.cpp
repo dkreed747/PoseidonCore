@@ -695,7 +695,7 @@ TEST_F(Behaviors, LoiterFliesNoFasterThanItsCircleAllowsAndRefusesOneTooTight) {
 }
 
 struct SurfaceBehaviors : Behaviors {
-  SurfaceBehaviors() : Behaviors{{SURFACE_SIM_DIR, SURFACE_PLUGIN_DIR, BATTERY_DIR}} {}
+  SurfaceBehaviors() : Behaviors{{SURFACE_SIM_DIR, SURFACE_PLUGIN_DIR, BATTERY_DIR, AREA_DIR}} {}
 };
 
 TEST_F(SurfaceBehaviors, FlyWithoutADepth) {
@@ -891,6 +891,67 @@ TEST_F(Behaviors, InsideDepthBandFailsTheMissionAsItLeavesTheBand) {
   start(under(inside({.shallowest = 3, .deepest = 9}), dive_to(5)), {{"depth", 8.0}});
   EXPECT_EQ(run(60), Status::Success);
   EXPECT_EQ(faults, std::vector<std::string>{});
+}
+
+constexpr double kFenceSpeed = 1.5;
+constexpr double kTurningRadius = kFenceSpeed / (10 * kDegree);
+NodeDef drive_north(double metres) {
+  return {
+      .type = "LocalMoveToWaypoint",
+      .ports = {{"target", LocalPosition2D{.north = metres, .east = 0}}, {"speed", kFenceSpeed}},
+      .children = {}};
+}
+NodeDef turning_back(NodeDef fence, NodeDef drive) {
+  return {.type = "Fallback",
+          .ports = {},
+          .children = {under(std::move(fence), std::move(drive)), drive_north(0)}};
+}
+
+TEST_F(SurfaceBehaviors, AVehicleTurnsRoundAtTheEdgeOfAnAreaToStayIn) {
+  const marine::LocalCircle area{.center = {.north = 10, .east = 0}, .radius = 20};
+  start(turning_back({.type = "LocalInsideArea", .ports = {{"area", area}}, .children = {}},
+                     drive_north(100)));
+  double furthest = 0;
+  EXPECT_EQ(
+      run(120, [&] { furthest = std::max(furthest, at<LocalPosition2D>("nav.position").north); }),
+      Status::Success);
+  EXPECT_GT(furthest, 30);
+  EXPECT_LT(furthest, 30 + kTurningRadius + 0.2);
+  EXPECT_LE(range({}), 2);
+  EXPECT_EQ(faults, std::vector<std::string>{});
+}
+
+TEST_F(SurfaceBehaviors, AVehicleTurnsRoundAtTheEdgeOfAnAreaToKeepOutOf) {
+  const marine::GeoCircle area{.center = marine::to_geo(kZero, {.north = 60, .east = 0}),
+                               .radius = 20};
+  start(turning_back({.type = "GlobalOutsideArea", .ports = {{"area", area}}, .children = {}},
+                     drive_north(100)),
+        {{"geo_origin", kZero}});
+  double furthest = 0;
+  EXPECT_EQ(
+      run(120, [&] { furthest = std::max(furthest, at<LocalPosition2D>("nav.position").north); }),
+      Status::Success);
+  EXPECT_GT(furthest, 40);
+  EXPECT_LT(furthest, 40 + kTurningRadius + 0.2);
+  EXPECT_LE(range({}), 2);
+  EXPECT_EQ(faults, std::vector<std::string>{});
+}
+
+TEST_F(SurfaceBehaviors, AnAreaWithoutACenterOrARadiusNeverCompiles) {
+  const auto errors = [this](const std::string& type, Value area) {
+    const NodeDef node{.type = type, .ports = {{"area", std::move(area)}}, .children = {}};
+    const auto tree = compile({.name = "test", .keys = {}, .root = node}, registry);
+    return tree ? "" : testing::PrintToString(tree.error());
+  };
+  for (const std::string where : {"Local", "Global"}) {
+    for (const std::string side : {"InsideArea", "OutsideArea"}) {
+      const std::string no_center = errors(where + side, Record{{"radius", 5.0}});
+      EXPECT_TRUE(no_center.contains("center") && no_center.contains("is required")) << no_center;
+      const std::string no_radius = errors(where + side, Record{{"center", Record{}}});
+      EXPECT_TRUE(no_radius.contains("is required")) << no_radius;
+    }
+  }
+  EXPECT_EQ(errors("LocalInsideArea", Record{{"center", Record{}}, {"radius", 5.0}}), "");
 }
 
 TEST_F(SurfaceBehaviors, BatteryAboveReserveFailsTheMissionAtTheReserve) {

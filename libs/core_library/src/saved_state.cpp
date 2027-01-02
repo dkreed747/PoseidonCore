@@ -102,11 +102,11 @@ std::optional<Mission> mission_in(const std::string& first_line) {
   return mission;
 }
 
-std::string record(const Mission& mission, const Progress* progress) {
+std::string record(const Mission& mission, const Sighting& seen, const Progress* progress) {
   if (mission.name.empty()) {
     return "";
   }
-  return std::format("{}\n{}\n{}", first_line(mission), Sighting::now().text(),
+  return std::format("{}\n{}\n{}", first_line(mission), seen.text(),
                      progress == nullptr ? "" : to_yaml(*progress));
 }
 
@@ -197,25 +197,29 @@ void SavedState::keep(Mission flying, double uptime, std::shared_ptr<const Progr
     }
   }
   const bool flies = !flying.name.empty() && flying.restarts != kLeftIdle;
-  const bool up_to_date = !flies || uptime - noted_at_ < Sighting::kNotedEverySeconds;
-  if (up_to_date && flying == kept_mission_ && progress == kept_progress_) {
+  const bool same_mission = flying == kept_mission_;
+  const bool seen_long_ago = uptime - seen_at_ >= Sighting::kNotedEverySeconds;
+  if (same_mission && progress == kept_progress_ && !(flies && seen_long_ago)) {
     return;
   }
-  noted_at_ = uptime;
+  if (!same_mission || seen_long_ago) {
+    seen_ = Sighting::now();
+    seen_at_ = uptime;
+  }
   kept_mission_ = flying;
   kept_progress_ = progress;
-  keep(flying_, [this, mission = std::move(flying), progress = std::move(progress)] {
+  keep(flying_, [this, mission = std::move(flying), seen = seen_, progress = std::move(progress)] {
     const std::exception_ptr unsaved = error_of([&] {
       if (mission.edits != nullptr && !mission.edits->file.empty()) {
         files_.write_revision(mission.hash, mission.edits->file, SavedFiles::For::Flight);
       }
     });
     if (unsaved == nullptr) {
-      return Text{.text = record(mission, progress.get())};
+      return Text{.text = record(mission, seen, progress.get())};
     }
     Mission without = mission;
     without.hash.clear();
-    return Text{.text = record(without, nullptr), .unsaved_edits = unsaved};
+    return Text{.text = record(without, seen, nullptr), .unsaved_edits = unsaved};
   });
 }
 

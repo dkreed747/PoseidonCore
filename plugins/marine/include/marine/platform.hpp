@@ -71,6 +71,21 @@ inline LocalPosition2D to_local(const GeoPosition2D& origin, const GeoPosition2D
           .east = std::remainder(place.longitude - origin.longitude, 360) * degree.east};
 }
 
+struct LocalCircle {
+  LocalPosition2D center{.north = std::numeric_limits<double>::quiet_NaN(),
+                         .east = std::numeric_limits<double>::quiet_NaN()};
+  double radius = std::numeric_limits<double>::quiet_NaN();
+  bool operator==(const LocalCircle&) const = default;
+};
+POSEIDON_STRUCT(LocalCircle, "marine.LocalCircle", center, radius)
+
+struct GeoCircle {
+  GeoPosition2D center;
+  double radius = std::numeric_limits<double>::quiet_NaN();
+  bool operator==(const GeoCircle&) const = default;
+};
+POSEIDON_STRUCT(GeoCircle, "marine.GeoCircle", center, radius)
+
 struct Contact {
   std::int32_t id = 0;
   GeoPosition2D position;

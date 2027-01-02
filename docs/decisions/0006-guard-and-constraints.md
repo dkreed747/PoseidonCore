@@ -24,7 +24,7 @@ flowchart LR
 | 3 | What is planned for | **D** It goes in the main tree. A low battery is a condition with a branch of its own, such as going home |
 | 4 | The fallback tree | **D** Simple, and for a disaster that nobody planned for. Optional: today the platform file leaves it out, for all its missions alike. A single mission cannot say that it flies without one |
 | 5 | A list of limits that the Core enforces | **D** None: not over the API, not in the platform file |
-| 6 | A limit as data | A typed value like any other, `uuv.DepthBand` for one. A subtree with an input gives one value to several nodes: a condition that checks it and a behavior that plans with it |
+| 6 | A limit as data | A typed value like any other, `uuv.DepthBand` for one, and `marine.GeoCircle` for a fence. A tree with an input gives one value to several nodes: a condition that checks it and a behavior that plans with it. `demo/guide/fence.yaml` is a mission with one |
 | 7 | Where such types and conditions live | In the domain and its plugins, not in Forge or the Core (ADR 0016, row 28) |
 | 8 | An input that is stale or unset | A condition that requires it fails, with a fault, or without one where the value is another robot's. One that takes it as optional decides by itself |
 | 9 | `PlatformReady`, `max_seconds` | Stay where they are: a condition in `plugins/behaviors`, and a setting of the Core |

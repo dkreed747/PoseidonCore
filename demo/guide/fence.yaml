@@ -1,0 +1,34 @@
+# Drives two legs inside one area. The first target is outside it: the vehicle turns round at the
+# edge, comes back and goes on with the second leg.
+poseidon: 1
+tree: fence
+interface:
+  inputs:
+    area: { type: marine.LocalCircle, default: { center: { north: 0, east: 0 }, radius: 40 } }
+root:
+  type: Sequence
+  children:
+    - type: Fallback
+      children:
+        - type: Sequence
+          ports: { memory: false }  # ask the first child again in every tick
+          children:
+            - type: LocalInsideArea
+              ports: { area: $area }
+            - type: LocalMoveToWaypoint
+              ports: { target: { north: 80, east: 0 }, level: { depth: 3 }, speed: 1.5 }
+        - type: LocalMoveToWaypoint  # or else: back to the middle
+          ports: { target: { north: 0, east: 0 }, level: { depth: 3 }, speed: 1.5 }
+    - type: Fallback
+      children:
+        - type: Sequence
+          ports: { memory: false }
+          children:
+            - type: LocalInsideArea
+              ports: { area: $area }
+            - type: LocalMoveToWaypoint
+              ports: { target: { north: 0, east: 30 }, level: { depth: 3 }, speed: 1.5 }
+        - type: LocalMoveToWaypoint
+          ports: { target: { north: 0, east: 0 }, level: { depth: 3 }, speed: 1.5 }
+    - type: LocalMoveToWaypoint
+      ports: { target: { north: 0, east: 0 }, level: { depth: 0 }, speed: 1.5 }

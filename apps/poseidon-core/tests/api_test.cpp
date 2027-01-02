@@ -934,12 +934,15 @@ TEST_F(UnlistedTest, ACoreWithoutAnAuthorityFileTakesReadsAndStopsOnly) {
 
 struct ProvenTest : AuthorityTest {
   static std::string site() {
-    const auto line = [](const std::string& name, const std::string& secret) {
-      return std::format("  - {{ name: {}, role: operator, key: '{}' }}\n", name,
+    const auto line = [](const std::string& name, const std::string& secret,
+                         const std::string& may) {
+      return std::format("  - {{ name: {}, role: {}, key: '{}' }}\n", name, may,
                          poseidon::triton::key_text(poseidon::triton::public_key(secret)));
     };
     std::ofstream{API_DIR "/proven_authority.yaml"}
-        << "lease_seconds: 3\nprincipals:\n" + line(kClient, kSecret) + line(kOther, kOthers);
+        << "lease_seconds: 3\nalone_after_seconds: 4\nprincipals:\n" +
+               line(kClient, kSecret, "operator") + line(kOther, kOthers, "operator") +
+               line("agent", kAgents, "observer, act_alone: [execution/start]");
     return "proven.yaml";
   }
   ProvenTest() : AuthorityTest{site()} {
@@ -965,6 +968,7 @@ struct ProvenTest : AuthorityTest {
   }
   static inline const std::string kSecret = std::string(32, 's');
   static inline const std::string kOthers = std::string(32, 'o');
+  static inline const std::string kAgents = std::string(32, 'a');
   static inline const std::string kStart = "execution/start";
   Client lead{kClient, kSecret};
 };
@@ -990,6 +994,23 @@ TEST_F(ProvenTest, AStopNeedsNoProofAndThenNamesNobody) {
   EXPECT_EQ((ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop").outcome()),
             msg::OUTCOME_APPLIED);
   EXPECT_EQ(watch().principal(), "");
+}
+
+TEST_F(ProvenTest, AnUnprovenStopHoldsOffWhoActsAlone) {
+  const Client agent{"agent", kAgents};
+  const auto starts = [&] {
+    return agent.call<msg::StartMissionReply>(kPrefix + kStart, a_start(), 2s).header().code();
+  };
+  std::this_thread::sleep_for(4200ms);
+  client = "agent";
+  EXPECT_EQ(start(route).header().code(), msg::RESULT_CODE_UNPROVEN);
+  EXPECT_EQ(starts(), msg::RESULT_CODE_OK);
+  client = kClient;
+  EXPECT_EQ((ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop").outcome()),
+            msg::OUTCOME_APPLIED);
+  EXPECT_EQ(starts(), msg::RESULT_CODE_PERMISSION_DENIED);
+  std::this_thread::sleep_for(4200ms);
+  EXPECT_EQ(starts(), msg::RESULT_CODE_OK);
 }
 
 TEST_F(ProvenTest, TheSameBytesWorkOnceAndForOneOperation) {
@@ -1096,6 +1117,35 @@ TEST_F(LeaseTest, TheHolderComesBackIfNobodyTookOver) {
   EXPECT_EQ(denied(kClient), "");
   EXPECT_EQ(handoff().lease(), msg::LEASE_HELD);
   EXPECT_EQ(hand(kOther, kOther), msg::RESULT_CODE_PERMISSION_DENIED);
+}
+
+struct RightsTest : AuthorityTest {
+  RightsTest() : AuthorityTest{"agent.yaml"} {}
+};
+TEST_F(RightsTest, ActsAloneOnlyOnceNobodyIsInControlAndAStopHoldsItOff) {
+  EXPECT_EQ(now().lease(), msg::LEASE_UNHELD);
+  EXPECT_NE(denied("agent"), "");
+  EXPECT_EQ(hand(kClient, kClient), msg::RESULT_CODE_OK);
+  EXPECT_EQ(handoff().lease(), msg::LEASE_HELD);
+  EXPECT_NE(denied("agent"), "");
+  EXPECT_EQ(handoff().lease(), msg::LEASE_LAPSED);
+  EXPECT_NE(denied("agent"), "");
+  std::this_thread::sleep_for(1500ms);
+  EXPECT_EQ(denied("agent"), "");
+  EXPECT_EQ(now().state(), msg::MISSION_STATE_RUNNING);
+  EXPECT_EQ(now().holder(), kClient);
+
+  client = "stranger";
+  ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_NE(denied("agent"), "");
+  core.freeze();
+  std::this_thread::sleep_for(4200ms);
+  kill(core.pid, SIGCONT);
+  EXPECT_NE(denied("agent"), "");
+  std::this_thread::sleep_for(4200ms);
+  EXPECT_EQ(denied("agent"), "");
+  EXPECT_EQ(hand(kClient, kClient), msg::RESULT_CODE_OK);
+  EXPECT_NE(denied("agent"), "");
 }
 
 TEST_F(ApiTest, StopsAtOnceBehindAQueueOfLiveEditsAndWithoutAHeader) {
@@ -2120,6 +2170,11 @@ TEST_F(SaveTest, DropsTheEditsOfTheRevisionItSavesUnlessTheyFly) {
   const std::string file = get(route.hash()).file();
   const msg::EditOp slower = set("3", speed(0.5));
   EXPECT_EQ(edit(route.library_id(), {slower}, 1).revision(), 2);
+  client = "saver";
+  EXPECT_EQ(save(file).header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
+  EXPECT_EQ(save(file + "\n# another\n").header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
+  client = kClient;
+  EXPECT_EQ(revisions("route").at(0).revision(), 2);
   EXPECT_EQ(save(file).tree().revision(), 1);
   EXPECT_EQ(start(route.library_id()).revision(), 1);
   EXPECT_EQ(edit(route.library_id(), {slower}, 1).revision(), 3);

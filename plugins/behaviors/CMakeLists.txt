@@ -17,7 +17,7 @@ set_target_properties(poseidon_behaviors_surface PROPERTIES
   LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/surface/behaviors)
 install(TARGETS poseidon_behaviors_surface LIBRARY DESTINATION lib/poseidon/surface)
 
-foreach(name payload battery tag)
+foreach(name payload battery tag area)
   add_library(poseidon_${name} MODULE src/${name}.cpp)
   target_link_libraries(poseidon_${name} PRIVATE Poseidon::marine)
   set_target_properties(poseidon_${name} PROPERTIES
@@ -36,10 +36,11 @@ if(TARGET poseidon_sim)
     PLUGIN_DIR="$<TARGET_FILE_DIR:poseidon_behaviors>" SIM_DIR="$<TARGET_FILE_DIR:poseidon_sim>"
     SURFACE_PLUGIN_DIR="$<TARGET_FILE_DIR:poseidon_behaviors_surface>"
     SURFACE_SIM_DIR="$<TARGET_FILE_DIR:poseidon_sim_surface>"
-    BATTERY_DIR="$<TARGET_FILE_DIR:poseidon_battery>")
+    BATTERY_DIR="$<TARGET_FILE_DIR:poseidon_battery>"
+    AREA_DIR="$<TARGET_FILE_DIR:poseidon_area>")
   target_link_libraries(behaviors_tests PRIVATE Poseidon::uuv Poseidon::core_engine GTest::gtest_main)
   add_dependencies(behaviors_tests poseidon_behaviors poseidon_behaviors_surface poseidon_battery
-    poseidon_depth_band poseidon_sim poseidon_sim_surface)
+    poseidon_area poseidon_depth_band poseidon_sim poseidon_sim_surface)
   gtest_discover_tests(behaviors_tests)
   add_executable(behaviors_node_tests tests/move_to_waypoint_test.cpp)
   target_link_libraries(behaviors_node_tests PRIVATE Poseidon::uuv GTest::gtest_main)
@@ -57,10 +58,13 @@ if(TARGET poseidon_sim)
   add_executable(depth_band_tests tests/depth_band_test.cpp)
   target_link_libraries(depth_band_tests PRIVATE Poseidon::uuv GTest::gtest_main)
   gtest_discover_tests(depth_band_tests)
+  add_executable(area_tests tests/area_test.cpp)
+  target_link_libraries(area_tests PRIVATE Poseidon::marine GTest::gtest_main)
+  gtest_discover_tests(area_tests)
   add_executable(payload_tests tests/payload_test.cpp src/payload.cpp)
   target_link_libraries(payload_tests PRIVATE Poseidon::marine Poseidon::core_engine GTest::gtest_main)
   gtest_discover_tests(payload_tests)
-  foreach(name payload battery tag)
+  foreach(name payload battery tag area)
     file(CREATE_LINK ${CMAKE_CURRENT_BINARY_DIR}/${name} ${CMAKE_BINARY_DIR}/surface/${name} SYMBOLIC)
   endforeach()
 endif()

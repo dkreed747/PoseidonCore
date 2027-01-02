@@ -4,6 +4,7 @@ import { type Builder, nodeOf, type Piece } from "./builder";
 import "./builder.css";
 import { type Draft, find, portLines, toDefinition, type Where } from "./draft";
 import { NodeKind, type NodeManifest, PortDirection, type PortSpec, TypeKind } from "./generated/poseidon/triton/v1/triton_pb";
+import { offers } from "./offers";
 import type { Robot } from "./robot";
 import { type Card, CardView, TreeView } from "./tree";
 import { kindWord, toText, type Types, typeText } from "./value";
@@ -109,18 +110,27 @@ function shape({ type }: PortSpec, types: Types) {
 
 type PortProps = { spec: PortSpec; text: string; set: (text: string) => void; robot: Robot };
 
-function PortField({ spec, text, set, robot: { types, builder } }: PortProps) {
+function PortField({ spec, text, set, robot: { types, readings, builder } }: PortProps) {
   const isOutput = spec.direction === PortDirection.OUTPUT;
+  const { ownKeys } = builder;
+  const list = `offers-${spec.name}`;
   return (
     <label>
       <b>{spec.name}</b> <small>{`${isOutput ? "output, " : ""}${typeText(spec.type)} ${shape(spec, types)}`}</small>
       <input
         value={text}
+        list={list}
         spellCheck={false}
         placeholder={leftOut(spec, types) || (isOutput ? "$key to write it to" : "needed")}
         onChange={({ target }) => set(target.value)}
+        onBlur={builder.leaveField}
       />
-      {isOutput && builder.ownKeys.has(text.trim().slice(1)) && <em>{text.trim()} is a new key of this mission.</em>}
+      <datalist id={list}>
+        {offers(spec, types, readings.map((reading) => reading.spec), ownKeys).map((offer) => (
+          <option key={offer} value={offer} />
+        ))}
+      </datalist>
+      {isOutput && ownKeys.has(text.trim().slice(1)) && <em>{text.trim()} is a new key of this mission.</em>}
       <small>{spec.description}</small>
     </label>
   );
@@ -170,8 +180,11 @@ export function BuilderView({ robot }: { robot: Robot }) {
       <header>
         <label>
           Mission{" "}
-          <input value={draft.name} maxLength={64} spellCheck={false} onChange={({ target }) => builder.rename(target.value)} />
+          <input value={draft.name} maxLength={64} spellCheck={false} onChange={({ target }) => builder.rename(target.value)} onBlur={builder.leaveField} />
         </label>
+        <button disabled={!builder.canUndo} onClick={builder.undo}>
+          Undo
+        </button>
         <button onClick={robot.backToNow}>Back to now</button>
       </header>
       <div className="bench">

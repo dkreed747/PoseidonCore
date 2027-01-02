@@ -59,6 +59,15 @@ TEST(Triton, EnumValuesCarryTheirEnumsNameAndOnlyResultCodeGivesZeroAMeaning) {
   }
 }
 
+TEST(Triton, NoMessageHoldsATypeOfItsOwnOrAMapWhichTheRecordWouldMiss) {
+  const FileDescriptor& file = *msg::RequestHeader::descriptor()->file();
+  for (int index = 0; index < file.message_type_count(); ++index) {
+    const Descriptor& message = *file.message_type(index);
+    EXPECT_EQ(message.nested_type_count(), 0) << message.name();
+    EXPECT_EQ(message.enum_type_count(), 0) << message.name();
+  }
+}
+
 TEST(Triton, TheSummaryStaysSmall) {
   const Descriptor& summary = *msg::Summary::descriptor();
   for (int index = 0; index < summary.field_count(); ++index) {

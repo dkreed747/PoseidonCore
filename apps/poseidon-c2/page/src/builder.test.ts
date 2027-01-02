@@ -136,3 +136,41 @@ test("a robot that does not answer has not said that it can fly the mission", as
   expect(builder.isChecked).toBe(true);
   expect(builder.checkTrouble).toBe("");
 });
+
+test("an undo takes back all that was typed in one field", () => {
+  for (const text of ["5", "50"]) builder.setPort(1, "to", text);
+  builder.rename("patrol");
+  builder.undo();
+  expect(builder.draft.root?.ports.to).toBe("50");
+  builder.undo();
+  expect(builder.draft.root?.ports.to).toBeUndefined();
+});
+
+test("a node taken away with what is below it comes back with an undo", () => {
+  const { draft } = builder;
+  builder.remove(1);
+  expect(builder.draft.root).toBeUndefined();
+  builder.undo();
+  expect(builder.draft).toBe(draft);
+  builder.undo();
+  expect(builder.canUndo).toBe(false);
+});
+
+test("each field is a change of its own, and so is a return to one, and what is typed after an undo", () => {
+  builder.place({ type: "Fly" });
+  const steps = () => {
+    let count = 0;
+    for (; builder.canUndo; count++) builder.undo();
+    return count;
+  };
+  const type = (id: number, port: string, text: string) => builder.setPort(id, port, text);
+  type(1, "to", "5");
+  type(2, "to", "6");
+  type(2, "by", "7");
+  builder.leaveField();
+  type(2, "by", "");
+  builder.undo();
+  expect(builder.draft.root?.children[1]?.ports).toEqual({ to: "6", by: "7" });
+  type(2, "by", "8");
+  expect(steps()).toBe(6);
+});

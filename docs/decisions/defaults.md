@@ -124,3 +124,5 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | The simulator's seabed | None unless `seabed` is set, then flat, and it reports `nav.altitude` at any distance | A sensor's range, and a slope |
 | When a target counts as tagged (#172) | Within 10 m over the ground for 3 s, by a report of at most 60 s. All three are ports. The vehicle's depth does not count: a mission gives it to the drive | Only at 5 m depth or deeper, as #172 proposed. `TagContact` then is for an underwater vehicle alone |
 | A vehicle that leaves the radius before it has turned to its `yaw` | It drives back as often as it takes, with one fault in a run that says to widen the radius. A `Timeout` ends it | The leg fails after a number of tries |
+| At the very edge of an area (#402) | Both checks hold, as at the ends of a depth band | Only the inside counts it |
+| A vehicle that begins outside the area it should stay in | The check fails in the first tick, and the tree decides, as with a depth band | The check holds until the vehicle has been inside once |

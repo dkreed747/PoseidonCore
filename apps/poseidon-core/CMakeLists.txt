@@ -50,7 +50,7 @@ file(WRITE ${library}/old.yaml
 add_test(NAME poseidon_core_names_the_position_types COMMAND poseidon-core ${library}/old.yaml old.csv)
 set_tests_properties(poseidon_core_names_the_position_types PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins" PASS_REGULAR_EXPRESSION
-  "'uuv.Point' is not: .*marine.GeoPosition2D, marine.Level, marine.LocalPosition2D")
+  "'uuv.Point' is not: .*marine.GeoPosition2D, marine.Level, marine.LocalCircle, marine.LocalPosition2D")
 
 set(api ${CMAKE_CURRENT_BINARY_DIR}/api)
 set(zenoh "scouting: { multicast: { enabled: false } }")
@@ -73,9 +73,10 @@ file(WRITE ${api}/trees/hop.yaml
 file(WRITE ${api}/fallback.yaml
   "poseidon: 1\ntree: away\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, level: { depth: 0 } } }\n")
 set(named "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml")
-set(principals "trust_names: true\nprincipals: [{ name: station-1, role: operator, number: 1 }, { name: station-2, role: operator, number: 2 }, { name: station-3, role: operator, number: 3 }, { name: lead, role: supervisor, number: 4 }]\nsuccession: [station-2]\n")
+set(principals "trust_names: true\nprincipals: [{ name: station-1, role: operator, number: 1 }, { name: station-2, role: operator, number: 2 }, { name: station-3, role: operator, number: 3 }, { name: lead, role: supervisor, number: 4 }, { name: saver, role: observer, act: [library/save] }]\nsuccession: [station-2]\n")
 file(WRITE ${api}/authority.yaml "lease_seconds: 600\n${principals}")
 file(WRITE ${api}/brief_authority.yaml "lease_seconds: 3\n${principals}")
+file(WRITE ${api}/agent_authority.yaml "trust_names: true\nlease_seconds: 3\nalone_after_seconds: 4\nprincipals: [{ name: station-1, role: operator }, { name: agent, role: observer, act: [library/save], act_alone: [execution/start, tree/edit] }]\n")
 
 set(laser "links: { rf: { type: laser } }\n")
 file(WRITE ${api}/stateless.yaml "core: { ${named}, number: 1 }\n${laser}")
@@ -620,7 +621,7 @@ target_compile_definitions(demo_tests PRIVATE
 target_link_libraries(demo_tests PRIVATE Poseidon::marine Poseidon::core_yaml GTest::gtest_main)
 gtest_discover_tests(demo_tests PROPERTIES FIXTURES_REQUIRED demo_track)
 
-foreach(mission first keys guard home band try survey watch patrol until areas altitude quiet)
+foreach(mission first keys guard home band try survey watch patrol until areas altitude quiet fence)
   add_test(NAME poseidon_core_flies_the_guides_${mission}
     COMMAND poseidon-core guide/${mission}.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_${mission}.csv
     platform.yaml WORKING_DIRECTORY ${demo})
@@ -628,6 +629,15 @@ foreach(mission first keys guard home band try survey watch patrol until areas a
     PASS_REGULAR_EXPRESSION "mission succeeded")
   list(APPEND guide_flights poseidon_core_flies_the_guides_${mission})
 endforeach()
+file(COPY ${demo}/guide/fence.yaml DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/fence)
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/fence.yaml
+  "poseidon: 1\ntree: narrow\nroot: { type: fence, ports: { area: { center: { north: 0, east: 0 }, radius: 20 } } }\n")
+add_test(NAME poseidon_core_flies_the_guides_fence_as_a_subtree
+  COMMAND poseidon-core ${CMAKE_CURRENT_BINARY_DIR}/fence.yaml
+  ${CMAKE_CURRENT_BINARY_DIR}/guide_narrow.csv platform.yaml WORKING_DIRECTORY ${demo})
+set_tests_properties(poseidon_core_flies_the_guides_fence_as_a_subtree PROPERTIES
+  PASS_REGULAR_EXPRESSION "mission succeeded")
+list(APPEND guide_flights poseidon_core_flies_the_guides_fence_as_a_subtree)
 add_test(NAME poseidon_core_flies_the_guides_fallback
   COMMAND poseidon-core guide/home.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_slow.csv slow.yaml
   WORKING_DIRECTORY ${demo})
@@ -665,6 +675,8 @@ endforeach()
 set_tests_properties(${guide_flights} PROPERTIES FIXTURES_SETUP guide_tracks)
 set_tests_properties(${guide_flights} ${guide_refusals} PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees")
+set_tests_properties(poseidon_core_flies_the_guides_fence_as_a_subtree PROPERTIES ENVIRONMENT
+  "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${CMAKE_CURRENT_BINARY_DIR}/fence")
 add_executable(guide_tests tests/guide_test.cpp)
 target_compile_definitions(guide_tests PRIVATE TRACKS="${CMAKE_CURRENT_BINARY_DIR}/guide_")
 target_link_libraries(guide_tests PRIVATE GTest::gtest_main)
@@ -685,6 +697,7 @@ file(WRITE ${api}/trees/broken.yaml "poseidon: 1\ntree: broken\nroot: { type: No
 file(WRITE ${api}/platform.yaml "core: { ${named}, authority: authority.yaml }\n")
 file(WRITE ${api}/proven.yaml "core: { ${named}, authority: proven_authority.yaml }\n")
 file(WRITE ${api}/brief.yaml "core: { ${named}, authority: brief_authority.yaml }\n")
+file(WRITE ${api}/agent.yaml "core: { ${named}, authority: agent_authority.yaml }\n")
 file(WRITE ${api}/unlisted.yaml "core: { ${named} }\n")
 file(MAKE_DIRECTORY ${api}/state)
 file(WRITE ${api}/restart.yaml "core: { ${named}, authority: authority.yaml, state: state }\n")
