@@ -1,15 +1,14 @@
 #!/bin/sh
-# Follows the plugin guide of the docs site, from an empty folder to a plugin in a running Core. The
-# site shows the marked parts, and CI runs the file.
 set -eux
 cd "$(dirname "$0")/../.."
 example="$PWD/plugins/example"
 
-# docs: images
-export POSEIDON="$PWD"  # the clone. Set it again in a new terminal
-docker compose -f "$POSEIDON/deploy/compose.yaml" build
+docker compose -f deploy/compose.yaml build
 docker build -f docker/Dockerfile --target workbench -t poseidon-workbench .
-# docs: end images
+
+# docs: clone
+export POSEIDON="$PWD"  # the clone. Set it again in a new terminal
+# docs: end clone
 
 work=$(mktemp -d)
 mkdir "$work/clone"
@@ -19,7 +18,6 @@ mkdir -p ../my-plugin/src ../my-plugin/tests
 cd ../my-plugin
 # docs: end folder
 
-# What the reader pastes.
 cp "$example/CMakeLists.txt" "$example"/*.yaml .
 cp "$example"/src/*.cpp src/
 cp "$example/tests/crew_test.cpp" "$example/tests/modem_test.cpp" "$example/tests/node_test.cpp" \

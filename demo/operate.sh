@@ -1,13 +1,12 @@
 #!/bin/sh
-# Follows the operator page of the docs site: saves a mission, flies it, changes it in flight, stops
-# it, and kills the Core under it. The site shows the marked parts, and CI runs the file.
 set -eux
 cd "$(dirname "$0")/.."
 
 trap 'docker compose -f "$POSEIDON/deploy/compose.yaml" down' EXIT
+docker compose -f deploy/compose.yaml build
 # docs: serve
 export POSEIDON="$PWD"  # the clone. Set it again in a new terminal
-docker compose -f "$POSEIDON/deploy/compose.yaml" up --build --detach poseidon-core
+docker compose -f "$POSEIDON/deploy/compose.yaml" up --detach poseidon-core
 # docs: end serve
 
 # docs: poseidon
@@ -42,7 +41,6 @@ then exit 1; fi 2> refusal.txt
 cat refusal.txt
 grep "node 4 (LocalMoveToWaypoint): no port 'levl', only: target, yaw, radius, speed, level, and" refusal.txt
 
-# What the reader changes in an editor.
 change() { sed "$1" first.yaml > changed.yaml && mv changed.yaml first.yaml; }
 change 's/speed: 1.5/speed: 1/'
 # docs: again
@@ -54,7 +52,6 @@ poseidon trees --all
 poseidon tree first
 # docs: end tree
 
-# In a second terminal of the reader's.
 {
 # docs: start
 poseidon start first --watch
@@ -78,7 +75,6 @@ cat keys.txt
 grep '^telemetry engineering.battery float  ' keys.txt
 grep '^nav.geo_position={latitude: 41\.51' keys.txt
 
-# In a third terminal of the reader's.
 {
 # docs: track
 poseidon track nav.position nav.depth > track.csv
@@ -116,7 +112,8 @@ export DEMO_UID
 poseidon get first > flown.yaml
 mkdir -p "$POSEIDON/demo/out"
 cp flown.yaml track.csv "$POSEIDON/demo/out/"
-docker compose -f "$POSEIDON/demo/compose.yaml" run --build --rm --entrypoint python3 demo \
+CORE=poseidon-core docker compose -f "$POSEIDON/demo/compose.yaml" build
+docker compose -f "$POSEIDON/demo/compose.yaml" run --rm --entrypoint python3 demo \
   plot.py out/flown.yaml out/track.csv out/flown.png platform.yaml
 # docs: end plot
 

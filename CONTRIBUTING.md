@@ -77,3 +77,20 @@ Each PR gets fresh reviewers that see the code and the issue, not the implemente
 | --- | --- | --- |
 | `needs-human-approval` | The PR changes a contract (Forge ABI, Triton wire, YAML format), a safety default or a call Devon made, or a reviewer finds it goes against the architecture docs | Devon, given the reason, the impact, open questions and where to look |
 | `fine-to-merge` | Everything else | A reviewer, once every review passes and every check is green |
+
+## Release
+
+A release can be made of any commit of main whose checks are green. Nothing starts by itself. The maintainer
+says yes before step 1 merges, as a public image cannot be taken back.
+
+1. A PR sets `VERSION`, and with it `demo/client/flight.txt`. It gives the changelog's section its date, and takes the
+   record of the API again: `<build>/libs/triton/api_now.txt` becomes `libs/triton/tests/api_record.txt`.
+   `VERSION` changes in no other PR, because the guides pull the images of the version it names.
+2. Tag that merge as `v<VERSION>`, and push the tag. A tag cannot move: a mistake is a new version.
+3. Actions, "Release images", Run workflow, from the tag. The maintainer approves the run. It tests and
+   publishes `poseidon-core` and `poseidon-workbench`. A run that stopped halfway can run again.
+4. Look at both packages: they must be public. One that is private is made public by the maintainer, in its
+   Package settings, Danger Zone, Change visibility. Then follow the plugin guide with them, from a new clone.
+5. Actions, "Publish docs", Run workflow, on main. It publishes main and not the tag, so no other PR merges
+   between step 1 and this one.
+6. A GitHub release from the tag, with the changelog's section as its text.

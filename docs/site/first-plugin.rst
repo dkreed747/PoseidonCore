@@ -9,12 +9,14 @@ Before you start
 
 .. include:: /clone.inc
 
-From the clone's root, build the Core's image, and the image that plugins are built in:
+.. include:: /workbench.inc
+
+Keep where the clone is:
 
 .. literalinclude:: ../../plugins/example/fly.sh
    :language: sh
-   :start-after: # docs: images
-   :end-before: # docs: end images
+   :start-after: # docs: clone
+   :end-before: # docs: end clone
 
 Then make a folder for your plugin beside the clone, **not in it**. Every later command runs in it:
 

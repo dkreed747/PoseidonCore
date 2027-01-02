@@ -23,12 +23,12 @@ Fly it
 
 .. include:: /clone.inc
 
-In the clone's root, build the demo's image:
+In the clone's root, make the demo's image, which is the Core's plus what draws a track:
 
 .. code-block:: sh
 
    export DEMO_UID=$(id -u)  # so that the results are yours. Set it again in a new terminal
-   docker compose -f demo/compose.yaml build
+   CORE=poseidon-core docker compose -f demo/compose.yaml build
 
 Every mission of this guide is in ``demo/guide/``. Fly the first one, in a simulator, as fast as the
 machine can:
@@ -47,8 +47,8 @@ the mission names, or the fallback tree, which tries to bring the vehicle home w
 Fly your own
 ------------
 
-Copy a mission, change a number in it, and fly it. The image stays as it is: only a new version of the
-Core needs another build.
+Copy a mission, change a number in it, and fly it. The images stay as they are: only a new version of the
+Core needs new ones.
 
 .. code-block:: sh
 

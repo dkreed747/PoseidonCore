@@ -6,7 +6,7 @@
 
 namespace poseidon {
 
-// The repository version from the VERSION file, e.g. "0.1.0".
+// The repository version from the VERSION file, e.g. "0.9.0".
 POSEIDON_FORGE_EXPORT std::string_view version();
 
 }  // namespace poseidon
