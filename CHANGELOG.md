@@ -2,7 +2,7 @@
 
 What each release does, and what it breaks.
 
-## 0.9.0, Dec 31, 2026
+## 0.9.0, Jan 2, 2027
 
 The first release. One robot flies a mission from start to end, and robots of a team begin to share what
 they know. It is for simulators and for trying Poseidon out. It has never flown a real vehicle, and comes
