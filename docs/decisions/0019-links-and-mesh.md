@@ -157,7 +157,7 @@ every number. The bytes, bit by bit, are at the top of `libs/core_team/include/p
 - **Length.** One bit of the kind marks the last item. Any other has its length in the byte after its kind, so a reader knows from the first byte which it is. That length is 255 at most: a longer item goes last, or in parts.
 - **Age.** One byte, up to a day: 255 × ln(1 + s) / ln(86401). A step is 4.6% of the age, rounded to the nearest, so 60 s is good to about 1.4 s. Each hop rounds again and adds as much.
 - **How long of use.** 0 is without end. Any limit, however short or already past, is at least 1, so a command that is too late never becomes one that lasts.
-- **Too large.** An item is split. Each part repeats all but the content and adds 4: its number and how many there are. All but the last hold the same, so parts cut for two links fit together if there are as many. A robot joins the parts before it passes the item on, and drops them if some never come.
+- **Too large.** An item is split. Each part repeats all but the content and adds 4: its number and how many there are. All but the last hold the same, so parts cut for two links fit together if there are as many. A robot joins the parts before it passes the item on, and drops them if some never come. It takes 256 parts and 64 KiB at the most: see "What it took to send a name in parts".
 - **Hops.** How many links an item may still cross, with the one it is sent on: 8 from its source, and one less from each robot that passes it on.
 - **Run.** The count of the Core's starts, kept in the state folder (#469, ADR 0014 row 17b). So a Core with links and no `state` folder does not start (**D**, Dec 22): a run number from the clock is wrong on a robot without one. If the folder is wiped the count begins again, and for about a second, longer over slow links, a new value can lose a doubt to an old one. The same holds where a disk never took the last count, as two starts then have one number.
 - **Topics of a run.** The numbers of a robot's topics are those of one run, so a value is read only by the list of topics from its own run. One that comes before that list is dropped. The last value from before the start stays, with its age, for as long as its robot shares the key. Only where a list of the same run gives other numbers does every value go: that is a start whose count no disk took, and one of them may have been read as another key.
@@ -215,8 +215,8 @@ At 100 bit/s and 1 km a turn is about 3.2 s: 2.6 s to send and 0.7 s to travel.
 
 - One frame in four is kept for beacons, a robot's own and those it passes on. A turn with nothing to say sends one too. Topics cannot starve them. One with news goes first in another one of four (row 36).
 - With ten robots that is one beacon frame every two minutes each, and more where there is room to spare.
-- Topics 2 and 3 are sent at the first meeting and when they change, not with every beacon (#171). Until then they take turns with the values.
-- A beacon that fits in no frame of a link, as it has robots above 16, is not sent there until parts are (#171). So its sender is not reached over that link.
+- Topics 2 and 3 take turns with the values after a meeting and when they change, five times each. After that they go last, as keys that nobody reads.
+- A beacon that fits in no frame of a link, as it has robots above 16, goes in parts.
 
 ## What else it costs
 
@@ -262,7 +262,7 @@ Two Cores, one link and one key read by role (#384), before the graph and the ro
 | What comes in last is the newest | With a fast and a slow link, the slow one's late copy brought back an old value, and a role its robot had dropped | One place asks row 16 before it takes a value, a name or a list of topics |
 | A behavior's required port, bound to a peer | The first lost frame was a fault and ended the mission, against row 25 | The node fails without a fault, and a `Fallback` decides |
 | The key's own max age, for a peer too | `nav.geo_position` is good for 1 s, as its own vehicle steers by it. With a frame every 0.5 s, two lost in a row end it. By sound, every 10 s, it never lasts to be read | `shared` takes an age of its own (#536), without a default, as the key's own is the wrong one on any slow link. `nav.geo_position` has 60 s, six turns of three robots by sound |
-| Numbers as they are, 8 bytes each | A position takes 16 bytes, not the 8 of the table above. A robot's name takes 40, which is more than a frame by sound has | A field says how many decimals others get (#538), names need parts (#171) |
+| Numbers as they are, 8 bytes each | A position takes 16 bytes, not the 8 of the table above. A robot's name takes 40, which is more than a frame by sound has | A field says how many decimals others get (#538), and names go in parts: see "What it took to send a name in parts" |
 
 ## What the graph taught
 
@@ -294,7 +294,7 @@ Rows 29, 30, 34 and 35 as built (#471), with teams on a simulated clock (`graph_
 | Pass beacons on everywhere only while no way back is known | A robot whose transmitter had died kept its ways for good, and so did others that heard of it in a ring: each believed the last word it had | Row 35, always |
 | Row 35, always | Nothing old stays. It takes one frame in 16 on a slow link, so six robots that all hear each other send 2028 values in place of 2100, and 126 bytes in place of 88 of a frame of 1400 with six robots. It is slow: a robot that hears one of two others learns after 110 s that its transmitter is dead, before 41 s, and one that hears one of seven after 39 minutes, before 100 s | Taken. One that hears the others itself learns it from their next beacons |
 | Pass beacons on also to a robot that is heard and has not said that it hears this one | One that never hears made five others, on a slow link, pass on 1185 beacons in 1200 frames | It falls under row 35: 180, after the values, and their own beacons go out 1140 times in place of 450 |
-| Sixteen robots meet for the first time by sound, one frame in five lost | On one link 1442 s, before 2870 s. In two groups with one robot in both 1646 s, before 1694 s. In two groups without any value 687 s, before 387 s: the links take two bytes, so a beacon no longer fits beside the empty list of topics | Left, as that list goes away with #171 |
+| Sixteen robots meet for the first time by sound, one frame in five lost | On one link 1442 s, before 2870 s. In two groups with one robot in both 1646 s, before 1694 s. In two groups without any value 687 s, before 387 s: the links take two bytes, so a beacon no longer fits beside the empty list of topics | Left at first. Since names go in parts, the list goes last once it is known |
 | A robot dies, two hops by sound | Known after 79 s on average, before 67 s. Without values 34 s, as before | Row 30 |
 | Radio breaks both ways and sound is left. How long until the way goes by sound | Before 3 s, as each robot's own ears decided. Now it waits for a newer word of the other, by sound: 39 s where the two hear each other, 134 s through a third robot. Beacons that are passed on take the dead link first until then, and `latency_s` is wrong | Solved in #494: "What a link lost both ways taught" |
 | What a robot said before it was no longer heard counts no more | Through a third robot 3 s again, a dive as slow as before. With 70% loss in one direction 334 changes of a way in 30 minutes, against 18 | Not taken as it was. Taken in #494 with changes |
@@ -353,7 +353,7 @@ Row 31 as built (#472): the command key `team.silent_until` of the Core, given b
 | Let the links speak from the moment they open | A robot that restarted into a quiet fallback tree spoke first: one frame, or ten a second while that tree waited for telemetry | No link gets a frame before the first tick of the tree, or the first of a Core that flies nothing. A robot that waits for telemetry after a restart is unheard for up to 10 s longer |
 | Keep the silent robot in reach through those that hear it | One that missed the last word knows it from a third robot, and lost the way when the third left | The word itself keeps it in reach, until its time is over |
 | Say the last word once in a team of two | Nobody is there to repeat it: with 30% of the frames lost, one in three took the silent robot for lost | So it is: a second last word would be one more frame that gives the robot away. The guide says so |
-| One more byte in a beacon of 32 bytes | It fits with six neighbours numbered above 16 and no longer with seven, and then there is no last word. The log says that the beacon does not fit | As for any beacon with eight of them (#171) |
+| One more byte in a beacon of 32 bytes | It fits with six neighbours numbered above 16 and no longer with seven, and then there is no last word. The log says that the beacon does not fit | It goes in parts, and the robot is silent once the last of them is out |
 | How long it lasts, in one byte as for a command | Rounded to the nearest it can end 2% too early for the others, and they take the robot for lost while it is still silent | Rounded up, to a day at the most |
 | A silent robot whose time is over | It needs a turn to speak again, and is not lost before | Row 13 counts from the end of the silence |
 
@@ -395,7 +395,7 @@ What it costs:
   small frames, where another robot reads another key, it may take 16 turns or more until then, so a mission
   should wait for it and not fail.
 - A robot that goes silent right as its mission starts says what it reads in its last frame, if that has room
-  beside the beacon. With 32 bytes it has none, and the others go by what it read before (#171).
+  beside the beacon. With 32 bytes it has none, and the others go by what it read before.
 - Only a key that a robot shares too can be marked. Poseidon C2 has no tree and need not share what it wants to
   see: ADR 0022 row 4a.
 - A value that is read goes first on every link, and not only on the best one to its reader (#171).
@@ -425,8 +425,43 @@ one value.
 - Two robots whose types differ in decimals do not read each other's key, and both log it, as with any other difference.
 - An int beyond 2^55 now takes 9 or 10 bytes, before 8.
 - Times and the lengths of texts and lists are as before.
-- The robot's name and role still do not fit in 32 bytes (#171), and a mission reads a key by the role. So by sound alone
-  nothing is read yet: the two have to have met once over a link with larger frames.
+- The robot's name and role did not fit in 32 bytes, and a mission reads a key by the role. So by sound alone nothing
+  was read until they went in parts.
+
+## What it took to send a name in parts
+
+#611: what does not fit in a frame of a link is cut as "The frame" says, which had room for it from the
+start, so its version stays 5. A part takes turns with the other values, so a long one holds nothing up.
+
+| Tried | Seen | So |
+| --- | --- | --- |
+| Cut the newest value at each turn | A key that is written in each tick has another value before the second part goes, so no value ever arrives whole | A value of which a part is out is sent to its end. Then comes the newest |
+| Name and list of topics in turn for good, as before | In parts they take three of four turns from the contact. With three robots and two keys it is 17.6 s old on average, not 6.8. Beacons that shared a frame with a value lost their room too, and three tests of the map failed | In turn five times after a meeting and after a change, then last, as what nobody is known to read (row 20) |
+| Two or three times in place of five | With 30% of the frames lost, one of two robots knew the other's name only after 1750 s, when it came by in the frames of what goes last | Five: 176 s at worst. Eight is no better there, and with half of the frames lost 546 s in place of 683 s on average |
+| Send a value to its end however old it is | One of 2000 bytes that had waited for an hour went on for 117 frames before a new one could start. A read text of 400 bytes that is good for 60 s never arrived fresh, and the contact beside it was 9.9 s old in place of 3.6 s | A value past its max age is given up (row 5). After three in a row the log names the key and says what to do |
+| Put a key last that was too old three times in a row | While two robots meet, the link is busiest. A text of 80 letters was too slow only then, and never arrived again: 0 times in place of 201 | The key stays in turn. One that is always too slow costs the others those turns until its author acts on the log |
+| Drop what is open for any part of another value | A part that came late or twice threw away a newer value: with 30% of the frames repeated 3975 values arrived in place of 4581 | An older part is ignored, by row 16 |
+| Start a value again when the frames of the link get larger or smaller | Over a link whose frames have 32 and 40 bytes in turn no name arrived in 600 turns | Only when a part no longer fits: 7 turns |
+| Join by source, topic and sequence alone | Two links with other frames cut one value in other places, and each drops the other's parts | Each link of the sender has its own. Those numbered 3 share one (row 34) |
+
+How long until every robot knows the name, role and list of each other, and how old the one key is that another robot
+reads, on average. By sound, a turn of 3.2 s for each robot, five shared keys, the name `scout-1` and the role `scout`:
+
+| Robots, frames lost | All known after | Age of the key, all in turn | Age now |
+| --- | --- | --- | --- |
+| 3 | 93 s | 19.9 s | 6.8 s |
+| 3, 30% | 324 s, 739 s at worst | 37 s | 12.3 s |
+| 16 | 509 s | 113 s | 43 s |
+| 16, 30% | 3680 s | 220 s | 88 s |
+
+- A meeting is when a robot says for the first time that it hears this one, or again after it had not, or after a start.
+  One that hears this robot and cannot say so gets the name with what goes last, in one frame of 16.
+- A robot keeps 256 KiB of parts for each sender, each counted with 64 bytes more than it has, and drops the oldest
+  first. That is up to 450 KB of real memory. It drops parts an hour after the last one came. So a sender that never
+  ends a value costs no more.
+- On frames of 32 bytes 256 parts are 4352 bytes. With one turn in 10 s that takes 43 minutes or more, and one lost
+  part of a value that changes loses the value. A name does not change, so a lost part comes in the next round.
+- A long name is as slow: a role of 25 letters takes 141 s in place of 64 s to be known among three robots.
 
 ## What a mission reads of its team
 
@@ -453,7 +488,7 @@ The last step of the map (#50, #497): `holder` in `team.Peer`.
 | An operator without a number, on a robot with links | **D** The Core does not start, and names them all. Without links nobody needs one | It starts and says "somebody": the mistake then shows at sea |
 | Whose name goes with the number | That of this robot's own authority file. Where the check says that the two files differ, only the number, and both Cores log it once: a wrong name is worse than none | The name from the own file in any case |
 | What counts as a difference | A number, a name or a role. Not the lease or the succession, which may well be a robot's own | The whole file: a comment would be a difference |
-| A robot whose ID is not known: heard only through others, or over a link with no room for "who it is" | The files were not compared, as the check goes with the ID in topic 2, which does not travel on (#190) nor in parts (#171) yet. The name is that of the own file, and may be wrong. Seen with 32-byte frames and two swapped numbers. The same holds for a robot that has started again with another file, until it says anew who it is | No name for it, though most teams have one file |
+| A robot whose ID is not known: heard only through others, or whose name has not arrived yet | The files were not compared, as the check goes with the ID in topic 2, which does not travel on yet (#190). The name is that of the own file, and may be wrong. Seen with 32-byte frames and two swapped numbers. The same holds for a robot that has started again with another file, until it says anew who it is | No name for it, though most teams have one file |
 | A holder that has gone silent | Is still shown, as it holds control until another takes it (ADR 0003). Whether it is heard comes with the first who asks, #176 | A bit for it now: each lapse and each return would be a new beacon for everybody |
 
 ## Revisit when

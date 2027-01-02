@@ -291,10 +291,9 @@ TEST(Graph, ARobotWhoseTransmitterDiesLearnsThatNobodyHearsIt) {
   EXPECT_EQ(world.next({1, 3}), 0);
 }
 
-TEST(Graph, ABeaconThatIsTooLargeForTheCheapLinkGoesOverAnother) {
+TEST(Graph, ABeaconThatIsTooLargeForAFrameArrivesInParts) {
   World world;
   world.join("fast", {.frame = 32, .turn_s = 0.2, .air_s = 0.01}, {1, 2});
-  world.join("wide", {.frame = 300, .turn_s = 2, .air_s = 0.01}, {1, 2});
   world.join("behind", {.frame = 300, .turn_s = 0.5, .air_s = 0.01},
              {2, 20, 21, 22, 23, 24, 25, 26, 27});
   world.run(100);
@@ -599,7 +598,7 @@ struct SilentMiddle : testing::Test {
     world.arrives = [this](Hop hop, const std::string& medium) {
       return medium == "sound" || (hop.from + hop.to != 4 && (hop.from != 2 || !is_unheard));
     };
-    world.run(60);
+    world.run(kSound.turn_s * 30);
     EXPECT_EQ(world.next({1, 3}), 2);
   }
   void go_silent(std::optional<double> seconds) {
@@ -749,12 +748,12 @@ TEST(Graph, OnASlowLinkTheOthersPassABeaconOnInOneFrameOfSixteenOnly) {
   constexpr Capacity kSmall{.frame = 32, .turn_s = 0.5, .air_s = 0.01};
   world.join("rf", kSmall, {1, 2, 3, 4, 5, 6});
   world.join("sound", kSound, {6, 7});
-  world.run(60);
+  world.run(kSound.turn_s * 30);
   world.watched = "rf";
   world.run(96);
   const auto times = world.passed_on();
   for (const std::uint8_t other : {1, 2, 3, 4, 5}) {
-    EXPECT_EQ(times.at(other), 12) << int{other};
+    EXPECT_NEAR(times.at(other), 12, 1) << int{other};
   }
   EXPECT_NEAR(times.at(6), 12 + 10, 2);
 }

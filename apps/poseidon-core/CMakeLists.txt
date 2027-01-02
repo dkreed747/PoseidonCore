@@ -120,7 +120,7 @@ add_library(team_plugin MODULE tests/team_plugin.cpp)
 target_link_libraries(team_plugin PRIVATE Poseidon::forge)
 set_target_properties(team_plugin PROPERTIES
   LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/team_plugin)
-function(two_robots folder link ports more)
+function(two_robots folder link ports pace more)
   foreach(robot 1 2)
     math(EXPR other "3 - ${robot}")
     math(EXPR level "9 - 2 * ${robot}")
@@ -130,7 +130,7 @@ function(two_robots folder link ports more)
     endif()
     string(CONFIGURE "${more}" io)
     file(WRITE ${folder}/${robot}.yaml
-      "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c4${robot}, name: auv${robot}, number: ${robot}, authority: authority.yaml, state: state${robot} }\nlinks: { rf: { type: ${link}, ${settings}, every: 0.1 } }\n${io}\n")
+      "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c4${robot}, name: auv${robot}, number: ${robot}, authority: authority.yaml, state: state${robot} }\nlinks: { rf: { type: ${link}, ${settings}, ${pace} } }\n${io}\n")
     file(WRITE ${folder}/${robot}.json5
       "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:${ports}0${robot}'] } }\n")
     file(WRITE ${folder}/client${robot}.json5
@@ -145,7 +145,7 @@ set(lost_ports_zenoh 176)
 set(slice_ports_zenoh 177)
 foreach(link sim zenoh)
   set(lost ${CMAKE_CURRENT_BINARY_DIR}/lost_${link})
-  two_robots(${lost} ${link} ${lost_ports_${link}} "sim: {}")
+  two_robots(${lost} ${link} ${lost_ports_${link}} "every: 0.1" "sim: {}")
   set(sound "sound: { type: sim, medium: ${lost}/sound, every: 0.1, frame: 32 }")
   file(READ ${lost}/2.yaml second)
   string(REPLACE "links: {" "links: { ${sound}," second "${second}")
@@ -160,7 +160,8 @@ foreach(link sim zenoh)
     ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins")
 
   set(slice ${CMAKE_CURRENT_BINARY_DIR}/slice_${link})
-  two_robots(${slice} ${link} ${slice_ports_${link}} "tank: { level: @level@.0 }")
+  two_robots(${slice} ${link} ${slice_ports_${link}} "every: 0.1"
+    "tank: { level: @level@.0 }")
   file(READ ${slice}/1.yaml first)
   string(REPLACE "core: {" "core: { fallback: fallback.yaml," first "${first}")
   file(WRITE ${slice}/1.yaml "${first}")
@@ -200,20 +201,26 @@ target_link_libraries(contact_plugin PRIVATE Poseidon::marine)
 set_target_properties(contact_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${contact}/plugins)
 add_custom_target(contact_sim ALL COMMAND ${CMAKE_COMMAND} -E copy_if_different
   $<TARGET_FILE:poseidon_sim> ${contact}/plugins DEPENDS poseidon_sim contact_plugin)
-two_robots(${contact} sim 179 "")
-file(APPEND ${contact}/1.yaml
-  "sim: { geo_origin: { latitude: 60, longitude: 5 }, detector_range: 50, target: { center: { latitude: 60.0002, longitude: 5 }, speed: 0 } }\n")
-file(APPEND ${contact}/2.yaml "blind: {}\n")
 file(WRITE ${contact}/trees/scout.yaml
   "poseidon: 1\ntree: scout\nrole: scout\nroot: { type: Lookout, ports: { contact: $detector.contact } }\n")
 file(WRITE ${contact}/trees/chase.yaml
   "poseidon: 1\ntree: chase\nroot: { type: Lookout, ports: { contact: $peer.scout.detector.contact } }\n")
-add_test(NAME poseidon_core_without_a_detector_reads_a_scouts_contact
-  COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/contact_test.sh $<TARGET_FILE:poseidon-core>
-  $<TARGET_FILE:poseidon> ${contact})
-set_tests_properties(poseidon_core_without_a_detector_reads_a_scouts_contact PROPERTIES
-  TIMEOUT 60 ENVIRONMENT
-  "POSEIDON_PLUGINS=${contact}/plugins;POSEIDON_TREES=${contact}/trees;POSEIDON_AS=station-1")
+set(contact_ports_1400 179)
+set(contact_ports_32 183)
+foreach(frame 1400 32)
+  set(pair ${contact}/${frame})
+  two_robots(${pair} sim ${contact_ports_${frame}} "every: 0.1, frame: ${frame}" "")
+  file(APPEND ${pair}/1.yaml
+    "sim: { geo_origin: { latitude: 60, longitude: 5 }, detector_range: 50, target: { center: { latitude: 60.0002, longitude: 5 }, speed: 0 } }\n")
+  file(APPEND ${pair}/2.yaml "blind: {}\n")
+  add_test(NAME poseidon_core_without_a_detector_reads_a_scouts_contact_in_frames_of_${frame}
+    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/contact_test.sh $<TARGET_FILE:poseidon-core>
+    $<TARGET_FILE:poseidon> ${pair})
+  set_tests_properties(
+    poseidon_core_without_a_detector_reads_a_scouts_contact_in_frames_of_${frame} PROPERTIES
+    TIMEOUT 60 ENVIRONMENT
+    "POSEIDON_PLUGINS=${contact}/plugins;POSEIDON_TREES=${contact}/trees;POSEIDON_AS=station-1")
+endforeach()
 
 set(crossed ${CMAKE_CURRENT_BINARY_DIR}/crossed)
 foreach(medium rf sound far)

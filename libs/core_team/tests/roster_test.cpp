@@ -5,9 +5,12 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
+#include <set>
 #include <string>
 #include <utility>
 #include <variant>
@@ -289,14 +292,169 @@ TEST(Roster, ABeaconNobodyIsKnownToNeedTakesNoRoomFromAValue) {
   EXPECT_NE(std::get<team::ValueId>(led_by_beacons.back().id).topic, team::kBeaconTopic);
 }
 
-TEST(Roster, WhatNoFrameHasRoomForIsSaidOnceAndTheRestIsSent) {
+TEST(Roster, WhatIsTooLargeForALinkIsSaidOnceAndTheRestIsSent) {
   Robot scout{1, {level(), shared(telemetry("example.text", Type::String, ""), 5)}};
   scout.roster.tell("example.level", 7.0, 0);
-  scout.roster.tell("example.text", std::string(2000, 'a'), 0);
+  scout.roster.tell("example.text", std::string(70'000, 'a'), 0);
   EXPECT_EQ(scout.speak(0).items.size(), 4);
   EXPECT_EQ(scout.speak(0).items.size(), 4);
-  EXPECT_EQ(scout.log, std::vector<std::string>{"'example.text' does not fit in a frame of 1400 "
-                                                "bytes, so no robot gets it there"});
+  EXPECT_EQ(scout.log, std::vector<std::string>{"'example.text' takes 70004 bytes, and a link with "
+                                                "frames of 1400 carries 65536 at most, so no robot "
+                                                "gets it there"});
+}
+
+struct OnlySound : testing::Test {
+  static constexpr double kTurn = 10;
+  static std::vector<Key> keys() {
+    std::vector<Key> all = five(Type::Bool);
+    all.push_back(level(60));
+    return all;
+  }
+  void turn() {
+    now += kTurn;
+    scout.roster.tell("example.level", now, now);
+    const team::Frame frame = scout.speak(now, team::kLeastFrame);
+    EXPECT_LE(encode(frame).size(), team::kLeastFrame);
+    if (arrives()) {
+      reader.roster.hear(frame, now);
+    }
+  }
+  std::function<bool()> arrives = [] { return true; };
+  double now = 0;
+  Robot scout{1, keys()};
+  Robot reader{2, keys()};
+};
+
+TEST_F(OnlySound, AMissionReadsAnotherRobotByItsRole) {
+  scout.roster.set_role("scout");
+  for (int each = 0; each < 20; ++each) {
+    turn();
+  }
+  ASSERT_EQ(reader.scouts().size(), 1);
+  EXPECT_LE(now - reader.last().at(0).written, 6 * kTurn);
+  EXPECT_EQ(reader.roster.peers(now).at(0).name, "auv1");
+  EXPECT_TRUE(scout.log.empty());
+}
+
+TEST_F(OnlySound, ALongNameArrivesAlsoWhenFramesAreLost) {
+  const std::string role(64, 'x');
+  scout.roster.set_role(role);
+  std::mt19937 random{1};  // NOLINT(cert-msc32-c,cert-msc51-cpp,bugprone-random-generator-seed)
+  arrives = [&random] { return random() % 3 != 0; };
+  for (int each = 0; each < 200; ++each) {
+    turn();
+  }
+  EXPECT_EQ(reader.roster.peers(now).at(0).role, role);
+}
+
+struct WithText : testing::Test {
+  static std::vector<Key> keys() {
+    return {level(60), shared(telemetry("example.text", Type::String, ""), 60)};
+  }
+  WithText() {
+    writer.roster.set_role("scout");
+    reader.roster.set_reads({"example.text"});
+  }
+  std::size_t arrivals(int turns) {
+    std::set<std::uint64_t> all;
+    for (int each = 0; each < turns; ++each) {
+      now += turn_s;
+      writer.roster.set_heard({0}, {{2, {}}}, now);
+      reader.roster.set_heard({0}, {{1, {}}}, now);
+      writer.roster.tell("example.level", now, now);
+      writer.roster.tell("example.text", text, now);
+      reader.roster.hear(writer.speak(now, team::kLeastFrame), now);
+      writer.roster.hear(reader.speak(now, team::kLeastFrame), now);
+      for (const team::Heard& heard :
+           reader.roster.last_of({.role = "scout", .key = "example.text"})) {
+        all.insert(heard.arrival);
+      }
+    }
+    return all.size();
+  }
+  int warnings() {
+    return static_cast<int>(std::ranges::count_if(writer.log, [](const std::string& line) {
+      return line.starts_with("'example.text' takes ");
+    }));
+  }
+  std::string text = std::string(70, 'a');
+  double turn_s = 3;
+  double now = 0;
+  Robot writer{1, keys()};
+  Robot reader{2, keys()};
+};
+
+TEST_F(WithText, AKeyThatIsTooSlowDuringTheMeetingArrivesAfterIt) {
+  turn_s = 5;
+  EXPECT_EQ(arrivals(30), 0);
+  EXPECT_GT(arrivals(300), 10);
+  EXPECT_EQ(warnings(), 0);
+}
+
+TEST_F(WithText, AKeyThatNobodyReadIsAsFastAsAnyOnceItIsRead) {
+  reader.roster.set_reads({"example.level"});
+  arrivals(300);
+  EXPECT_EQ(warnings(), 0);
+  reader.roster.set_reads({"example.text"});
+  EXPECT_GT(arrivals(300), 10);
+}
+
+TEST_F(WithText, AKeyThatIsAlwaysTooSlowIsNamedOnceAndArrivesAgainWhenItIsShorter) {
+  text.resize(1000, 'a');
+  EXPECT_EQ(arrivals(300), 0);
+  EXPECT_EQ(warnings(), 1);
+  EXPECT_EQ(writer.log.back(),
+            "'example.text' takes 1004 bytes, and three times in a row it was older than its 60 s "
+            "before all of it was sent over a link with frames of 32. Make it shorter or give it a "
+            "longer max age");
+  text.resize(70);
+  EXPECT_GT(arrivals(300), 10);
+}
+
+TEST_F(OnlySound, ARobotThatStartsAgainGetsTheNameInTurnAnew) {
+  const auto meet_reader = [this](std::uint8_t run) {
+    Robot started{2, keys(), 0, run};
+    started.roster.set_heard({0}, {{1, {}}}, now);
+    scout.roster.set_heard({0}, {{2, {}}}, now);
+    scout.roster.hear(started.speak(now), now);
+    int names = 0;
+    for (int each = 0; each < 40; ++each) {
+      now += kTurn;
+      for (const team::Item& item : scout.speak(now, team::kLeastFrame).items) {
+        names += std::get<team::ValueId>(item.id).topic == team::kWhoTopic ? 1 : 0;
+      }
+    }
+    return names;
+  };
+  EXPECT_GE(meet_reader(0), 10);
+  EXPECT_LT(meet_reader(0), 5);
+  EXPECT_GE(meet_reader(1), 10);
+}
+
+TEST_F(OnlySound, ALastWordInSeveralFramesIsSaidToItsEnd) {
+  team::Ears many;
+  for (std::uint8_t other = 20; other < 40; ++other) {
+    many[other] = {};
+  }
+  for (int turns_before = 0; turns_before < 20; ++turns_before) {
+    Robot quiet{1, keys()};
+    Robot hearer{2, keys()};
+    now = 0;
+    quiet.roster.set_heard({0}, many, now);
+    for (int each = 0; each < turns_before; ++each) {
+      now += kTurn;
+      hearer.roster.hear(quiet.speak(now, team::kLeastFrame), now);
+    }
+    quiet.roster.set_silence(now + 1000, now);
+    int frames = 0;
+    while (const auto items = quiet.roster.next_items(now, {0}, team::kLeastFrame)) {
+      hearer.roster.hear({.sender = 1, .items = *items}, now);
+      now += kTurn;
+      ASSERT_LT(++frames, 10);
+    }
+    EXPECT_GT(frames, 1);
+    EXPECT_GT(hearer.roster.silent_until(1), now + 500) << turns_before;
+  }
 }
 
 TEST(Roster, RobotsWithOneNumberAreSaidOnceAndNotRead) {
