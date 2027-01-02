@@ -30,7 +30,8 @@ class FakeOcean:
     what was: it pitches as it turns, rights itself as an upward current let it, and between rest
     and 1.6 m/s a current turns it in proportion.
 
-    https://github.com/dkreed747/poseidoncore/issues/169"""
+    https://github.com/dkreed747/poseidoncore/issues/169
+    https://github.com/dkreed747/poseidoncore/issues/670"""
 
     MASS, INERTIA, YAW_DAMPING = 31.0, 2.5, 0.75
     TORPEDO_MASS, TORPEDO_DAMPING, TORPEDO_DRAG = 36.0, 31.0, 0.14
@@ -466,6 +467,10 @@ class BridgeTest(unittest.TestCase):
             with self.subTest(current=current):
                 self.assertAlmostEqual(after(20, 0, 0, current=(0, current, 0))[5], drift,
                                        delta=0.03)
+
+    def test_a_positive_pitch_in_holoocean_is_nose_down(self):
+        reading = [0.0] * 16 + [10.0, 0.0]
+        self.assertAlmostEqual(bridge.state_of(reading, [0, 0]).pitch, -math.radians(10))
 
     def test_the_stand_in_torpedo_moves_as_holooceans_was_measured_to(self):
         after = functools.partial(self.drifted, "TorpedoAUV", 50)

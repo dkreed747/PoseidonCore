@@ -45,11 +45,10 @@ start `demo` on `auv1` first, and `surface-demo` on `usv1` six minutes later, wh
 For a torpedo, give step 2 `torpedo.json` in place of `world.json`. The other steps are the same. The
 demo then looks different, because its areas are tight for a vehicle that needs 10 m to turn:
 
-- The drift at 5 m goes far outside its 10 m area: 30 m from the center in HoloOcean, and up to 37 m on the
-  stand-in ocean.
-  Its propeller stops, it floats up, and it drives down and back in a wide turn.
-- The loiter flies 13 to 20 m from its center and not 12, in HoloOcean after one wide loop out to 31 m, and reports one fault: `the vehicle cannot turn
-  tight enough for this circle in this current: make it wider`.
+- The drift at 5 m goes far outside its 10 m area: 30 m from the center in HoloOcean, and up to 37 m on
+  the stand-in ocean. Its propeller stops, it floats up, and it drives down and back in a wide turn.
+- The loiter flies 13 to 20 m from its center and not 12, in HoloOcean after one wide loop out to 31 m. It
+  reports one fault: `the vehicle cannot turn tight enough for this circle in this current: make it wider`.
 
 For a target to look for, add it to any of these world files, and a `detector_range` to each vehicle that
 is to see it:
